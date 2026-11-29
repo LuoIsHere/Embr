@@ -561,3 +561,37 @@ def test_a_version_saved_as_firmware(
     assert all(context.archive.has(e.sha256) for e in version.entries)
     with pytest.raises(KeyError):
         rig.versions.save_as_firmware(version.id)
+
+
+def test_deleting_a_version_during_a_backup_keeps_the_files_it_reuses(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    first = _backup(rig)
+    flip_last_byte(rig.app)  # a new app; the bootloader and partition table stay the same
+    prepared = rig.versions.prepare(rig.firmware_id)
+    assert isinstance(prepared, Prepared)
+    copied = rig.versions.copy(prepared)  # reuses the files the first version stored
+    rig.versions.delete([first.id])  # while the copy is not recorded yet
+    second = rig.versions.commit(prepared, copied, origin=Origin.MANUAL)
+    for entry in second.entries:
+        assert context.archive.has(entry.sha256)
+        assert (context.paths.archive / f"{entry.sha256}.bin").is_file()
+    assert rig.versions.in_progress() == set()
+
+
+def test_clean_archive_keeps_the_files_of_a_backup_in_progress(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    first = _backup(rig)
+    flip_last_byte(rig.app)
+    prepared = rig.versions.prepare(rig.firmware_id)
+    assert isinstance(prepared, Prepared)
+    rig.versions.delete([first.id])  # the old app is reclaimed, the shared files are not
+    archiver = Archiver(context, rig.tracker, pending=rig.versions.in_progress)
+    assert archiver.unreferenced() == []
+    shared = [e.sha256 for e in prepared.firmware.entries if context.archive.has(e.sha256)]
+    assert shared and archiver.clean(shared).deleted == 0
+    rig.versions.abandon(prepared)
+    assert {f.sha256 for f in archiver.unreferenced()} == set(shared)

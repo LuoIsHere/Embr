@@ -172,7 +172,7 @@ class LibraryActions:
     def __init__(self, window: "EmbrWindow") -> None:
         self._window = window
         context, tracker = window.context, window.library.tracker
-        self._archiver = Archiver(context, tracker)
+        self._archiver = Archiver(context, tracker, pending=window.library.versions.in_progress)
         self._merger = Merger(context, tracker)
         self._packager = Packager(context, tracker)
         self.start_thread: Callable[[Callable[[], None]], None] = _start_thread

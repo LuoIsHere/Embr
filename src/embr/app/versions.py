@@ -11,7 +11,8 @@ A firmware has at most one backup in progress.
 Files: a version's files are stored with Archive.store()/register(), without a name record.
 Deleting versions removes exactly the files that only they used: files still referred to by
 a firmware entry or another version stay, and no other unreferenced file is touched (that
-is Clean archive's job).
+is Clean archive's job). Files of a backup in progress count as referred to (see
+in_progress()): its copy may reuse a stored file before commit() records it.
 """
 
 import datetime
@@ -217,6 +218,12 @@ class BuildVersions:
         finally:
             self.abandon(prepared)
 
+    def in_progress(self) -> set[str]:
+        """sha256 of every file the backups in progress use, from prepare() on, so deleting
+        versions or cleaning the archive keeps a stored file such a backup reuses until
+        commit() refers to it."""
+        return {e.sha256 for p in self._running.values() for e in p.firmware.entries}
+
     def abandon(self, prepared: Prepared) -> None:
         """The backup failed or is not wanted; files already stored stay in the archive
         folder and are reused by the next backup of the same content."""
@@ -286,7 +293,7 @@ class BuildVersions:
         return sum(size for sha, size in sizes.items() if sha not in kept)
 
     def _reclaim(self, used: set[str]) -> None:
-        kept = firmware_references(self._ctx) | self._ctx.versions.referenced()
+        kept = firmware_references(self._ctx) | self._ctx.versions.referenced() | self.in_progress()
         self._ctx.archive.delete(used - kept)
 
     # ---- using a version ------------------------------------------------------------------

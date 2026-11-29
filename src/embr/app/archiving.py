@@ -49,10 +49,14 @@ class Archiver:
         context: AppContext,
         tracker: Tracker,
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
+        pending: Callable[[], set[str]] = set,
     ) -> None:
+        """`pending`: sha256 of the files backups in progress use
+        (versions.BuildVersions.in_progress); they count as referenced."""
         self._ctx = context
         self._tracker = tracker
         self._clock = clock
+        self._pending = pending
 
     def preview(self, firmware_id: str) -> list[Entry]:
         """Entries an archived version would contain (the current resolution for tracking
@@ -163,7 +167,7 @@ class Archiver:
         return Cleaned(deleted=len(wanted) - len(in_use), in_use=len(in_use))
 
     def _referenced(self) -> set[str]:
-        return firmware_references(self._ctx) | self._ctx.versions.referenced()
+        return firmware_references(self._ctx) | self._ctx.versions.referenced() | self._pending()
 
     def _archived_copy(self, entry: Entry, source_name: str) -> Entry:
         copy = dataclasses.replace(entry, id=new_id())
