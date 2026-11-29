@@ -31,7 +31,6 @@ from embr.ui.workspace.versions import (
     NOTE,
     ORIGIN,
     PINNED,
-    PROJECT,
     VersionsTab,
     changes,
     shown_framework,
@@ -143,7 +142,6 @@ def test_rows_show_the_versions_newest_first(window: EmbrWindow, tmp_path: Path)
     assert _text(tab, 0, APP) == (second.shown_app_version or "")
     assert _text(tab, 0, ORIGIN) == "manual"
     assert _text(tab, 0, FRAMEWORK) == f"ESP-IDF {second.params.idf_version}"
-    assert _text(tab, 0, PROJECT) == second.params.project
     assert _text(tab, 0, CHANGES) == "hello_esp32s3.bin"  # only the app changed
     assert _text(tab, 1, CHANGES) == ""  # the first version has nothing to compare with
     assert _text(tab, 0, FLASHED) == NO_FLASHES
@@ -271,7 +269,7 @@ def test_dragged_column_widths_are_kept(window: EmbrWindow, tmp_path: Path) -> N
     tab.table.horizontalHeader().resizeSection(NAME, 150)  # as a user dragging the edge
     assert tab.table.columnWidth(NAME) == 150
 
-    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0,0"
+    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0"
     assert VersionsTab(window)._chosen == {NAME: 150}
 
 

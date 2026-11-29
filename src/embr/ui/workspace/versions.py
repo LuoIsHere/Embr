@@ -31,21 +31,20 @@ from embr.ui.workspace.entries import NOTE_MIN_WIDTH, ROW_PX
 
 COLUMN_WIDTHS = "version_columns"
 """settings.ini [ui]: widths the user dragged the version columns to, 0 = fit."""
-NAME, CREATED, GIT, APP, FRAMEWORK, PROJECT, ORIGIN, CHANGES, FLASHED = range(1, 10)
-NOTE, PINNED = 10, 11
+NAME, CREATED, GIT, APP, FRAMEWORK, ORIGIN, CHANGES, FLASHED = range(1, 9)
+NOTE, PINNED = 9, 10
 _DRAGGABLE = tuple(range(NAME, NOTE))
 """Name to Flashed; Note takes what is left, # and Pinned keep their width."""
 _MIN_COLUMN = 40
 _GIVE_WAY = (
     (CHANGES, 60),
     (FRAMEWORK, 70),
-    (PROJECT, 70),
     (APP, 70),
     (GIT, 70),
     (NAME, 90),
 )
 """(column, narrowest width) in the order columns give way when the window is too narrow:
-Changes, Framework, Project, PROJECT_VER, Git, Name."""
+Changes, Framework, PROJECT_VER, Git, Name."""
 _UNTRANSLATED = ("#", "Git", "PROJECT_VER")
 """Column titles that read the same in every language."""
 HEADER_TIPS = {
@@ -136,7 +135,6 @@ class VersionsTab(QWidget):
         "Git",
         "PROJECT_VER",
         N_("Framework"),
-        N_("Project"),
         N_("Origin"),
         N_("Changes"),
         N_("Flashed"),
@@ -239,6 +237,7 @@ class VersionsTab(QWidget):
         seq = QTableWidgetItem(f"#{version.seq}")
         seq.setData(Qt.ItemDataRole.UserRole, version.id)
         name = QLineEdit(version.name)
+        name.setCursorPosition(0)  # a name wider than its column shows its start
         name.setProperty("kind", "cell")
         name.setReadOnly(locked)
         name.setToolTip(tr(NAME_HINT))
@@ -250,7 +249,6 @@ class VersionsTab(QWidget):
             (GIT, QTableWidgetItem(version.git_describe or ""), p.fg_2),
             (APP, QTableWidgetItem(version.shown_app_version or ""), p.fg_2),
             (FRAMEWORK, QTableWidgetItem(shown_framework(version)), p.fg_2),
-            (PROJECT, QTableWidgetItem(version.params.project or ""), p.fg_2),
             (ORIGIN, QTableWidgetItem(tr(ORIGIN_LABELS[version.origin])), p.fg_3),
             (CHANGES, QTableWidgetItem(changes(version, older)), p.fg_2),
             (FLASHED, QTableWidgetItem(str(len(flashes)) if flashes else NO_FLASHES), p.fg_2),
@@ -263,7 +261,7 @@ class VersionsTab(QWidget):
                 flashed_tooltip(flashes)
                 if column == FLASHED
                 else item.text()
-                if column in (GIT, APP, FRAMEWORK, PROJECT, CHANGES)
+                if column in (GIT, APP, FRAMEWORK, CHANGES)
                 else ""
             )
             item.setToolTip(tip)
@@ -337,6 +335,7 @@ class VersionsTab(QWidget):
             return
         self._owner.note("dim", f"[version] #{version.seq} named '{renamed.name}'")
         widget.setText(renamed.name)
+        widget.setCursorPosition(0)
         self._committed = (version.id, NAME)
         self._owner.changed()
 
@@ -394,7 +393,7 @@ class VersionsTab(QWidget):
 
     def _fit_columns(self) -> None:
         """Every column gets what its content wants (or the width the user dragged it to);
-        when that is too wide, Changes, Framework, Project, PROJECT_VER, Git and Name give
+        when that is too wide, Changes, Framework, PROJECT_VER, Git and Name give
         way in that order (elided, the tooltip has the full text). Note gets NOTE_MIN_WIDTH
         plus whatever is left, so the table never scrolls sideways."""
         if self._firmware is None:
@@ -429,13 +428,15 @@ class VersionsTab(QWidget):
             self._sizing = False
 
     def _name_width(self) -> int:
-        """Cell widgets do not take part in content sizing: the names are measured."""
-        text = self.table.fontMetrics()
+        """Cell widgets do not take part in content sizing: the names are measured, in the
+        field's own font (the style sheet's, larger than the table's), plus the cell margins
+        and the field's padding."""
         widest = 0
         for row in range(self.table.rowCount()):
             edit = self.table.cellWidget(row, NAME).findChild(QLineEdit)
             if isinstance(edit, QLineEdit):
-                widest = max(widest, text.horizontalAdvance(edit.text()) + 32)
+                edit.ensurePolished()
+                widest = max(widest, edit.fontMetrics().horizontalAdvance(edit.text()) + 40)
         return widest
 
     def _column_dragged(self, column: int, old: int, new: int) -> None:
