@@ -16,6 +16,7 @@ from embr.app.tracking import TrackStatus
 from embr.core import chipinfo
 from embr.core.firmware.model import Firmware, Source
 from embr.core.firmware.tracking import ChangeKind, EntryMark, ResolveState
+from embr.core.versions import Version
 from embr.i18n import N_, tr
 from embr.ui.owner import Owner
 from embr.ui.widgets import (
@@ -77,15 +78,32 @@ class FirmwareView(QWidget):
         layout.addWidget(self.pages, 1)
         self._firmware: Firmware | None = None
 
-    def show_firmware(self, status: TrackStatus) -> None:
+    def show_firmware(
+        self, status: TrackStatus, viewing: tuple[Version, Firmware] | None = None
+    ) -> None:
+        """`viewing`: a build version and its firmware object, shown in the banner and the
+        entries (read-only) instead of the current build; the other tabs stay the
+        firmware's."""
         firmware = status.firmware
         self._firmware = firmware
-        if firmware.source.tracking:
-            self._tracking_banner(status)
+        if viewing is not None:
+            version, shown = viewing
+            self.banner.show_text(
+                tr(
+                    f"Viewing version #{version.seq} <b>{html.escape(version.name)}</b> (read-only)"
+                ),
+                tr("Back to current build"),
+                "leave_version",
+            )
+            self.banner.action.setEnabled(True)
+            self.entries.show_firmware(shown, {}, viewing=True)
         else:
-            self._fixed_banner(status)
-        self.banner.action.setEnabled(not self._owner.is_locked(firmware.id))
-        self.entries.show_firmware(firmware, status.marks, status.entry_notes, status.removed)
+            if firmware.source.tracking:
+                self._tracking_banner(status)
+            else:
+                self._fixed_banner(status)
+            self.banner.action.setEnabled(not self._owner.is_locked(firmware.id))
+            self.entries.show_firmware(firmware, status.marks, status.entry_notes, status.removed)
         self.params.show_firmware(firmware)
         self.records.show_firmware(firmware)
         self._show_versions(status)
@@ -200,6 +218,9 @@ class FirmwareView(QWidget):
             self.banner.hide()
 
     def _banner_action(self) -> None:
+        if self.banner.mode == "leave_version":
+            self._owner.leave_version()
+            return
         firmware = self._firmware
         if firmware is None:
             return

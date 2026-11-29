@@ -113,7 +113,8 @@ class VersionsTab(QWidget):
         N_("Pinned"),
     )
     version_action = Signal(str, str)
-    """(action, version id) chosen in the context menu: save, merge, pin, delete."""
+    """(action, version id) chosen in the context menu or by a double click on a row:
+    view, save, merge, pin, delete."""
 
     def __init__(self, owner: Owner) -> None:
         super().__init__()
@@ -132,6 +133,7 @@ class VersionsTab(QWidget):
         plain_table(self.table, ROW_PX)
         self.table.viewport().installEventFilter(self)  # refit columns, see eventFilter()
         self.table.customContextMenuRequested.connect(self._context_menu)
+        self.table.cellDoubleClicked.connect(self._double_clicked)  # not on the input fields
         header = self.table.horizontalHeader()
         for column in (0, NOTE, PINNED):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
@@ -256,12 +258,13 @@ class VersionsTab(QWidget):
 
     def menu_for(self, version: Version) -> tuple[QMenu, dict[str, QAction]]:
         """The context menu of a row and its actions by name. While the firmware is locked
-        or read-only only Merge to .bin... is available."""
+        or read-only only View this version and Merge to .bin... are available."""
         firmware = self._firmware
         assert firmware is not None
         locked = self._owner.is_locked(firmware.id) or firmware.read_only
         menu = QMenu(self)
         actions: dict[str, QAction] = {
+            "view": menu.addAction(tr("View this version")),
             "save": menu.addAction(tr("Save as firmware…")),
             "merge": menu.addAction(tr("Merge to .bin…")),
             "pin": menu.addAction(tr("Unpin") if version.pinned else tr("Pin")),
@@ -271,6 +274,11 @@ class VersionsTab(QWidget):
         for name in ("save", "pin", "delete"):
             actions[name].setEnabled(not locked)
         return menu, actions
+
+    def _double_clicked(self, row: int, _column: int) -> None:
+        item = self.table.item(row, 0)
+        if item is not None:
+            self.version_action.emit("view", str(item.data(Qt.ItemDataRole.UserRole)))
 
     def _context_menu(self, pos: QPoint) -> None:
         row = self.table.rowAt(pos.y())

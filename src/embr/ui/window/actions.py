@@ -442,9 +442,12 @@ class LibraryActions:
         window.changed()
 
     def version_action(self, name: str, version_id: str) -> None:
-        """An item of a version's context menu: save (as firmware), merge, pin (or unpin),
-        delete. Only merge while the firmware is locked or read-only."""
+        """An item of a version's context menu: view, save (as firmware), merge, pin (or
+        unpin), delete. Only view and merge while the firmware is locked or read-only."""
         window = self._window
+        if name == "view":
+            window.view_version(version_id)
+            return
         version = window.context.versions.get(version_id)
         if version is None:
             return

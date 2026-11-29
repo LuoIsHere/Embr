@@ -56,6 +56,14 @@ class Owner(Protocol):
         firmware."""
         ...
 
+    def view_version(self, version_id: str) -> None:
+        """Show a build version of the selected firmware in place of its current build."""
+        ...
+
+    def leave_version(self) -> None:
+        """Back to the current build of the selected firmware."""
+        ...
+
     def show_in_explorer(self, location: Location | None) -> None:
         """Show in Explorer; None: the place is gone since the menu was opened."""
         ...

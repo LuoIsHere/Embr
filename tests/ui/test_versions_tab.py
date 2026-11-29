@@ -257,7 +257,7 @@ def _menu(tab: VersionsTab, row: int = 0) -> dict[str, QAction]:
     return actions
 
 
-def test_the_menu_offers_only_merge_while_locked(
+def test_the_menu_offers_only_view_and_merge_while_locked(
     window: EmbrWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     firmware_id, _ = _tracked(window, tmp_path)
@@ -265,6 +265,7 @@ def test_the_menu_offers_only_merge_while_locked(
     tab = _shown(window, firmware_id)
     actions = _menu(tab)
     assert [a.text() for n, a in actions.items() if n != "delete"] == [
+        "View this version",
         "Save as firmware…",
         "Merge to .bin…",
         "Pin",
@@ -277,7 +278,7 @@ def test_the_menu_offers_only_merge_while_locked(
     monkeypatch.setattr(window, "is_locked", locked)
     tab = _shown(window, firmware_id)
     enabled = {n for n, a in _menu(tab).items() if a.isEnabled()}
-    assert enabled == {"merge"}
+    assert enabled == {"view", "merge"}
 
 
 def test_pin_and_unpin(window: EmbrWindow, tmp_path: Path) -> None:

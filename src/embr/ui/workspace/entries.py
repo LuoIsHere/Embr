@@ -162,7 +162,7 @@ class EntriesTab(QWidget):
                 self.add_button.mapToGlobal(QPoint(0, self.add_button.height()))
             )
         )
-        add_row = QFrame()
+        self.add_row = add_row = QFrame()
         add_row.setObjectName("addrow")
         add_row.setFixedHeight(44)
         row_layout = QHBoxLayout(add_row)
@@ -185,6 +185,8 @@ class EntriesTab(QWidget):
         layout.addWidget(add_row)
         layout.addStretch(1)
         self._filling = False
+        self._viewing = False
+        """A build version is shown (show_firmware(viewing=True))."""
         self._committed: tuple[str, int] | None = None
         """(entry id, column) of the address just committed: the refresh that follows shows
         the stored value, not the text still in the focused edit (an emptied address)."""
@@ -195,10 +197,15 @@ class EntriesTab(QWidget):
         marks: Mapping[str, EntryMark],
         notes: Mapping[str, str] | None = None,
         removed: Sequence[Entry] = (),
+        *,
+        viewing: bool = False,
     ) -> None:
         """`notes`: importer remarks by entry id (TrackStatus.entry_notes). `removed`:
         entries whose file left the build (TrackStatus.removed), shown read-only below the
-        others with their "file missing" mark."""
+        others with their "file missing" mark. `viewing`: `firmware` is a build version's
+        object (read_only); no add row, no context menu and no dropped files, since every
+        change would go to the firmware it came from."""
+        self._viewing = viewing
         notes = notes or {}
         same = self._firmware is not None and self._firmware.id == firmware.id
         typing = self._typing() if same else None
@@ -219,6 +226,7 @@ class EntriesTab(QWidget):
         for row, entry in enumerate(gone, start=len(rows)):
             self._fill_row(row, entry, marks.get(entry.id, EntryMark.MISSING), True)
         self._filling = False
+        self.add_row.setVisible(not viewing)
         self.add_button.setEnabled(not locked)
         self.add_button.setVisible(not tracking)
         self.from_build.setVisible(tracking)
@@ -650,6 +658,8 @@ class EntriesTab(QWidget):
         item = self.table.item(row, 0) if row >= 0 else None
         if firmware is None or item is None or self._owner.is_locked(firmware.id):
             return
+        if self._viewing:
+            return
         entry_id = str(item.data(Qt.ItemDataRole.UserRole))
         entry = next((e for e in firmware.entries if e.id == entry_id), None)
         if entry is None:
@@ -738,6 +748,7 @@ class EntriesTab(QWidget):
             event.mimeData().hasUrls()
             and firmware is not None
             and not self._owner.is_locked(firmware.id)
+            and not self._viewing
         ):
             event.acceptProposedAction()
 

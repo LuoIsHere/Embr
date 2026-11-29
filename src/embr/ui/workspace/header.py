@@ -22,6 +22,7 @@ from embr.app.tracking import STATE_TEXT, TrackStatus
 from embr.core.firmware.files import local_file
 from embr.core.firmware.model import Firmware, Source
 from embr.core.firmware.tracking import ResolveState
+from embr.core.versions import Version
 from embr.i18n import N_, tr
 from embr.ui.owner import Owner
 from embr.ui.widgets import (
@@ -121,7 +122,11 @@ class Header(QWidget):
         firmware = self._firmware
         self.reveal_action.setEnabled(firmware is not None and bool(firmware_location(firmware)))
 
-    def show_firmware(self, status: TrackStatus, flag: FirmwareFlag) -> None:
+    def show_firmware(
+        self, status: TrackStatus, flag: FirmwareFlag, viewing: Version | None = None
+    ) -> None:
+        """`viewing`: a build version shown in place of the current build; its number and
+        name follow the firmware's name."""
         firmware = status.firmware
         self._firmware = firmware
         clear_layout(self.row)
@@ -135,6 +140,11 @@ class Header(QWidget):
         shrink_to(name, HEADING_MIN)
         lift_to_baseline(name, path)
         self.row.addWidget(name)
+        if viewing is not None:  # the user's words: neither translated nor read as markup
+            mark = tag("", "info")
+            mark.setTextFormat(Qt.TextFormat.PlainText)
+            mark.setText(f"#{viewing.seq} {viewing.name}")
+            self.row.addWidget(mark)
         for mcu in firmware_mcus(self._owner.context, firmware):
             self.row.addWidget(tag(mcu.label, "gray"))
         self.row.addWidget(tag(*SOURCE_LABELS[firmware.source]))

@@ -36,9 +36,11 @@ from embr.app.operations import (
 )
 from embr.app.pio import PioConfigs
 from embr.app.tracking import Tracker, TrackStatus
+from embr.core.firmware.model import Firmware
 from embr.core.firmware.tracking import ChangeKind, ResolveState
 from embr.core.logs import HEADER_PREFIX
 from embr.core.storage.documents import DamagedDocument
+from embr.core.versions import Version
 from embr.i18n import tr
 from embr.ui import dialogs
 from embr.ui.adapters import explorer
@@ -76,6 +78,8 @@ class EmbrWindow(FrameWindow):
         self.recheck = RecheckController(self)
         self._shown: tuple[str, ResolveState, str] | None = None
         """Firmware id, state and digest the workspace shows (flash compares the digest)."""
+        self._viewing: str | None = None
+        """Id of the build version shown in place of the selected firmware's current build."""
         self._built_for: tuple[str, str] | None = None
         """The selection the workspace page was last built for."""
         self._workspace_stale = False
@@ -226,6 +230,51 @@ class EmbrWindow(FrameWindow):
     def selection(self) -> tuple[str, str] | None:
         """("firmware" or "project", id) shown in the middle; None when nothing is."""
         return self._selection
+
+    def viewing_version(self) -> Version | None:
+        """The build version shown in place of the selected firmware's current build, else
+        None. A version deleted meanwhile, or one of another firmware, ends the viewing."""
+        version_id = self._viewing
+        if version_id is None:
+            return None
+        version = self._context.versions.get(version_id)
+        if version is None or version.firmware_id != self.selected_firmware_id():
+            self._viewing = None
+            return None
+        return version
+
+    def view_version(self, version_id: str) -> None:
+        """Show a version of the selected firmware: its entries read-only, the checks, the
+        command and Flash for it. Ends with leave_version(), another selection or its
+        deletion; switching tabs keeps it."""
+        version = self._context.versions.get(version_id)
+        if version is None or version.firmware_id != self.selected_firmware_id():
+            return
+        self._viewing = version_id
+        self.note("dim", f"[version] viewing #{version.seq} '{version.name}'")
+        self.changed()
+
+    def leave_version(self) -> None:
+        """Back to the current build."""
+        if self._viewing is None:
+            return
+        self._viewing = None
+        self.changed()
+
+    def shown_firmware(self, firmware_id: str) -> tuple[Firmware, TrackStatus | None]:
+        """What the right panel checks and Flash writes: the viewed version as a firmware
+        object (no build status), else the firmware as tracked now with its status."""
+        version = self.viewing_version()
+        if version is not None:
+            return self._library.versions.as_firmware(version), None
+        status = self._library.tracker.check(firmware_id)
+        return status.firmware, status
+
+    def _viewed(self) -> tuple[Version, Firmware] | None:
+        version = self.viewing_version()
+        if version is None:
+            return None
+        return version, self._library.versions.as_firmware(version)
 
     def clear_selection(self) -> None:
         """Nothing is selected any more (the last firmware was deleted)."""
@@ -507,7 +556,8 @@ class EmbrWindow(FrameWindow):
             if selection is not None and selection[0] == "firmware":
                 self._library.firmware(selection[1])  # the cached status outlives a deletion
                 status = self._library.tracker.check(selection[1])
-                self.header.show_firmware(status, self._library.flag(status.firmware_id))
+                flag = self._library.flag(status.firmware_id)
+                self.header.show_firmware(status, flag, self.viewing_version())
             elif selection is not None and selection[0] == "project":
                 self.header.show_project(self, selection[1])
         except KeyError:
@@ -545,8 +595,10 @@ class EmbrWindow(FrameWindow):
     # ---- tracking: selection, activation, periodic re-check ---------------------------
 
     def _show_status(self, status: TrackStatus) -> None:
-        self.header.show_firmware(status, self._library.flag(status.firmware_id))
-        self.firmware_view.show_firmware(status)
+        viewed = self._viewed()
+        flag = self._library.flag(status.firmware_id)
+        self.header.show_firmware(status, flag, viewed[0] if viewed else None)
+        self.firmware_view.show_firmware(status, viewed)
         self._shown = (status.firmware_id, status.state, status.digest)
         self._log_renames(status)
         if status.state == ResolveState.BUILDING:
@@ -568,6 +620,7 @@ class EmbrWindow(FrameWindow):
             )
 
     def _leave_selection(self) -> None:
+        self._viewing = None
         firmware_id = self.selected_firmware_id()
         if firmware_id is not None:
             self._library.tracker.mark_seen(firmware_id)

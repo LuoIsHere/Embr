@@ -111,31 +111,37 @@ class JobController:
         if firmware_id is None or port is None:
             return
         firmware = self._window.library.firmware(firmware_id)
+        version = self._window.viewing_version()
         self.last_outcome = None
         self._window.log_panel.clear_log()
+        name = f"{firmware.name} #{version.seq}" if version else firmware.name
         self._window.log_panel.log_lines(
-            [("dim", f"# job flash · {firmware.name} · {port_text(port)} · {_now()}")]
+            [("dim", f"# job flash · {name} · {port_text(port)} · {_now()}")]
         )
         shown = (
             self._window.shown[2]
             if self._window.shown and self._window.shown[0] == firmware_id
             else None
         )
+        baud = self._window.connection.selected_baud()
         try:
-            self._window.ops.flash(
-                firmware_id,
-                port,
-                self._window.connection.selected_baud(),
-                self.signals,
-                shown_digest=shown,
-            )
+            if version is not None:  # unchanging: no comparison with a shown build
+                self._window.ops.flash_firmware(
+                    self._window.library.versions.as_firmware(version),
+                    port,
+                    baud,
+                    self.signals,
+                    version_id=version.id,
+                )
+            else:
+                self._window.ops.flash(firmware_id, port, baud, self.signals, shown_digest=shown)
         except BuildChangedError as exc:
             self._window.note("warning", f"[flash] not started: {exc}")
             self._window.changed()
             if exc.building:
                 self._window.recheck.request(SETTLE_RECHECK_MS, settle=True)
             return
-        except (PlanError, BusyError, OSError, ValueError) as exc:
+        except (PlanError, BusyError, OSError, ValueError, KeyError) as exc:
             self._window.note("error", f"[flash] {exc}")
             self._window.right_panel.refresh()
             return

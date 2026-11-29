@@ -82,9 +82,9 @@ class ConnectionPresenter:
             self._window.cmdbar.set_command(tr("(select a firmware to see its command)"))
         else:
             # the status as the files are now, not the cached one: the page may be waiting
-            # for a field it shows (an address typed with Enter), the checks may not
-            status = self._window.library.tracker.check(firmware_id)
-            firmware = status.firmware
+            # for a field it shows (an address typed with Enter), the checks may not. A viewed
+            # build version is checked as itself, without a build item.
+            firmware, status = self._window.shown_firmware(firmware_id)
             items = preflight(self._window.context, firmware, port, snapshot, status)
             self._window.connection.show_checks(items)
             quick = self.quick and plan_mcu(self._window.context, firmware) is not None
