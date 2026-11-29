@@ -104,6 +104,7 @@ class FirmwareView(QWidget):
                 self._fixed_banner(status)
             self.banner.action.setEnabled(not self._owner.is_locked(firmware.id))
             self.entries.show_firmware(firmware, status.marks, status.entry_notes, status.removed)
+            self.entries.show_backup(status)
         self.params.show_firmware(firmware)
         self.records.show_firmware(firmware)
         self._show_versions(status)

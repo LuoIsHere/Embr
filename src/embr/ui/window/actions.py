@@ -391,10 +391,11 @@ class LibraryActions:
             dialogs.notice(window, tr("Not backed up"), [html.escape(tr(str(exc)))])
             return
         if isinstance(first, Version):
+            name = html.escape(first.name)
             dialogs.notice(
                 window,
                 tr("Already backed up"),
-                [tr(f"The current build is version #{first.seq} {html.escape(first.name)}.")],
+                [tr(f"The current build matches version #{first.seq} ({name}).")],
             )
             return
         versions.abandon(first)  # asked again after the dialog: the build may move on

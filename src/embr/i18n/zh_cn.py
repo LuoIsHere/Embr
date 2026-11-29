@@ -763,8 +763,9 @@ TEXT: dict[str, str] = {
     # build versions: the Versions tab and Back up this build
     "Versions": "历史版本",
     "Created": "创建时间",
-    "Version": "版本",
     "Framework": "框架",
+    "git describe of the project at backup time": "备份时项目的 git describe",
+    "Version written into the firmware (PROJECT_VER)": "固件中写入的版本号（PROJECT_VER）",
     "Origin": "来源",
     "Changes": "变化",
     "Flashed": "烧录",
@@ -785,8 +786,8 @@ TEXT: dict[str, str] = {
     "The current build of <b>{0}</b> is copied into data/archive/ and added to its versions.": (
         "<b>{0}</b> 的当前构建将复制到 data/archive/，并加入其历史版本。"
     ),
-    "Already backed up": "已备份",
-    "The current build is version #{0} {1}.": "当前构建就是版本 #{0} {1}。",
+    "Already backed up": "已有相同版本",
+    "The current build matches version #{0} ({1}).": "当前构建与版本 #{0}（{1}）一致。",
     "Not backed up": "未备份",
     "Save as firmware…": "另存为固件…",
     "Pin": "固定",

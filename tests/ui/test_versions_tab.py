@@ -20,10 +20,12 @@ from embr.core.versions import Origin, Version, VersionEntry, VersionParams
 from embr.ui import dialogs
 from embr.ui.window import EmbrWindow
 from embr.ui.workspace.versions import (
+    APP,
     CHANGES,
     COLUMN_WIDTHS,
     FLASHED,
     FRAMEWORK,
+    GIT,
     NAME,
     NO_FLASHES,
     NOTE,
@@ -110,6 +112,7 @@ def test_the_tab_is_shown_for_tracking_firmware_only(window: EmbrWindow, tmp_pat
 
     window.select_firmware(tracked)
     assert not tab.isHidden() and tab.text() == "Versions"
+    assert not view.entries.backup_button.isHidden()  # next to Merge on the Entries tab
     tab.click()
     assert view.pages.currentIndex() == VERSIONS_TAB
     assert view.versions.empty.text() == "No versions yet."
@@ -118,7 +121,7 @@ def test_the_tab_is_shown_for_tracking_firmware_only(window: EmbrWindow, tmp_pat
     assert tab.isHidden()
     assert view.pages.currentIndex() == 0
     assert view.tab_group.checkedId() == 0
-    assert not window.header.backup_action.isVisible()
+    assert view.entries.backup_button.isHidden()
 
 
 def test_rows_show_the_versions_newest_first(window: EmbrWindow, tmp_path: Path) -> None:
@@ -131,6 +134,13 @@ def test_rows_show_the_versions_newest_first(window: EmbrWindow, tmp_path: Path)
     assert [v.id for v in tab.shown] == [second.id, first.id]
     assert [_text(tab, r, 0) for r in (0, 1)] == ["#2", "#1"]
     assert _edit(tab, 0, NAME).text() == second.name
+    titles = [tab.table.horizontalHeaderItem(c) for c in (GIT, APP)]
+    assert [h.text() for h in titles if h] == ["Git", "PROJECT_VER"]
+    assert [h.toolTip() for h in titles if h] == [
+        "git describe of the project at backup time",
+        "Version written into the firmware (PROJECT_VER)",
+    ]
+    assert _text(tab, 0, APP) == (second.shown_app_version or "")
     assert _text(tab, 0, ORIGIN) == "manual"
     assert _text(tab, 0, FRAMEWORK) == f"ESP-IDF {second.params.idf_version}"
     assert _text(tab, 0, PROJECT) == second.params.project
@@ -181,8 +191,7 @@ def test_a_locked_firmware_cannot_be_edited(
     assert _edit(tab, 0, NAME).isReadOnly() and _edit(tab, 0, NOTE).isReadOnly()
     pin = tab.table.item(0, PINNED)
     assert pin is not None and not pin.flags() & Qt.ItemFlag.ItemIsUserCheckable
-    assert not tab.backup_button.isEnabled()
-    assert not window.header.backup_action.isEnabled()
+    assert not window.firmware_view.entries.backup_button.isEnabled()
 
 
 def _copy_at_once(window: EmbrWindow, before: Callable[[], None] = lambda: None) -> None:
@@ -209,19 +218,21 @@ def test_back_up_this_build(
     monkeypatch.setattr(dialogs, "backup_build", backup_build)
     _copy_at_once(window)
     tab = _shown(window, firmware_id)
-    assert window.header.backup_action.isEnabled() and tab.backup_button.isEnabled()
+    assert window.firmware_view.entries.backup_button.isEnabled()
 
-    tab.backup_button.click()
+    window.firmware_view.entries.backup_button.click()
     (version,) = window.context.versions.for_firmware(firmware_id)
     assert (version.note, version.origin) == ("first", Origin.MANUAL)
     assert asked == [window.library.firmware(firmware_id).name]
     assert [v.id for v in tab.shown] == [version.id]
     assert not window.library.versions.busy(firmware_id)
-    assert tab.backup_button.text() == "Back up this build…"
+    assert window.firmware_view.entries.backup_button.text() == "Back up this build…"
 
     window.firmware_action("backup")  # the same content again
     assert len(asked) == 1  # no note asked for
-    assert notices == [("Already backed up", [f"The current build is version #1 {version.name}."])]
+    assert notices == [
+        ("Already backed up", [f"The current build matches version #1 ({version.name})."])
+    ]
 
 
 def test_a_build_changed_during_the_copy_adds_no_version(
@@ -239,7 +250,7 @@ def test_a_build_changed_during_the_copy_adds_no_version(
     _copy_at_once(window, lambda: _rebuilt(window, firmware_id, app))
     tab = _shown(window, firmware_id)
 
-    tab.backup_button.click()
+    window.firmware_view.entries.backup_button.click()
     assert window.context.versions.for_firmware(firmware_id) == []
     ((title, lines),) = notices
     assert title == "Not backed up" and "changed while it was being backed up" in lines[0]
@@ -260,7 +271,7 @@ def test_dragged_column_widths_are_kept(window: EmbrWindow, tmp_path: Path) -> N
     tab.table.horizontalHeader().resizeSection(NAME, 150)  # as a user dragging the edge
     assert tab.table.columnWidth(NAME) == 150
 
-    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0"
+    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0,0"
     assert VersionsTab(window)._chosen == {NAME: 150}
 
 

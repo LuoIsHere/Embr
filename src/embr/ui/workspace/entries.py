@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from embr.app.chips import Mcu, chip_choosable, entry_mcu, firmware_mcus, fits, image_header
 from embr.app.library import AddedFiles, AlreadyInFirmwareError
 from embr.app.locations import entry_location
+from embr.app.tracking import STATE_TEXT, TrackStatus
 from embr.core import chipinfo
 from embr.core.firmware.entries import AddressError, FolderError, parse_address
 from embr.core.firmware.files import local_file, read_entry
@@ -110,6 +111,10 @@ _HIDDEN_LAST = (6, 4)
 """Entry table columns hidden, in this order, when _GIVE_WAY's widths still do not fit."""
 
 
+BACK_UP = N_("Back up this build…")
+BACKING_UP = N_("Backing up…")
+
+
 class EntriesTab(QWidget):
     COLUMNS = (
         "",
@@ -174,6 +179,9 @@ class EntriesTab(QWidget):
             tr("To add files, archive this version (⋯ menu) or create a fixed firmware")
         )
         row_layout.addWidget(self.from_build, 1)
+        self.backup_button = button(tr(BACK_UP), "ibtn")
+        self.backup_button.clicked.connect(lambda: owner.firmware_action("backup"))
+        row_layout.addWidget(self.backup_button)
         self.merge_button = button(tr("Merge to .bin…"), "ibtn")
         self.merge_button.setFixedWidth(130)
         self.merge_button.clicked.connect(self.merge_requested.emit)
@@ -240,6 +248,21 @@ class EntriesTab(QWidget):
         self.table.setFixedHeight(header_height + ROW_PX * (len(rows) + len(gone)) + 2)
         if typing is not None:
             self._restore_typing(*typing)
+
+    def show_backup(self, status: TrackStatus) -> None:
+        """Back up this build, left of Merge: tracking firmware only; disabled (the state as
+        the tooltip) unless the build can be flashed, while a backup of it runs, and while
+        the firmware is locked or read-only."""
+        firmware = status.firmware
+        tracking = firmware.source.tracking
+        busy = tracking and self._owner.library.versions.busy(firmware.id)
+        locked = self._owner.is_locked(firmware.id) or firmware.read_only
+        flashable = status.state.flashable
+        button = self.backup_button
+        button.setVisible(tracking)
+        button.setText(tr(BACKING_UP) if busy else tr(BACK_UP))
+        button.setEnabled(tracking and flashable and not busy and not locked)
+        button.setToolTip("" if flashable else tr(STATE_TEXT[status.state]))
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """Refit on the table viewport's own resize: by then it has its final width (this

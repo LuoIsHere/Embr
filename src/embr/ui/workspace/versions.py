@@ -1,6 +1,6 @@
 """The Versions tab of a tracking firmware: its build versions, newest first, with editable
-names, notes and pins, Back up this build, and a context menu per version (the window does
-what it asks: VersionsTab.version_action)."""
+names, notes and pins, and a context menu per version (the window does what it asks:
+VersionsTab.version_action). Back up this build is in the right panel."""
 
 import dataclasses
 from collections.abc import Mapping, Sequence
@@ -19,41 +19,44 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from embr.app.tracking import STATE_TEXT, TrackStatus
+from embr.app.tracking import TrackStatus
 from embr.core.firmware.model import Firmware
 from embr.core.versions import Origin, Version, VersionParams, minute
 from embr.i18n import N_, tr
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.dialogs.device import size_text
 from embr.ui.owner import Owner
-from embr.ui.widgets import button, danger_action, label, plain_table, small
+from embr.ui.widgets import danger_action, label, plain_table, small
 from embr.ui.workspace.entries import NOTE_MIN_WIDTH, ROW_PX
-from embr.ui.workspace.header import BACK_UP, BACKING_UP
 
 COLUMN_WIDTHS = "version_columns"
 """settings.ini [ui]: widths the user dragged the version columns to, 0 = fit."""
-NAME, CREATED, VERSION, FRAMEWORK, PROJECT, ORIGIN, CHANGES, FLASHED = range(1, 9)
-NOTE, PINNED = 9, 10
+NAME, CREATED, GIT, APP, FRAMEWORK, PROJECT, ORIGIN, CHANGES, FLASHED = range(1, 10)
+NOTE, PINNED = 10, 11
 _DRAGGABLE = tuple(range(NAME, NOTE))
 """Name to Flashed; Note takes what is left, # and Pinned keep their width."""
 _MIN_COLUMN = 40
-_GIVE_WAY = ((CHANGES, 60), (FRAMEWORK, 70), (PROJECT, 70), (VERSION, 70), (NAME, 90))
+_GIVE_WAY = (
+    (CHANGES, 60),
+    (FRAMEWORK, 70),
+    (PROJECT, 70),
+    (APP, 70),
+    (GIT, 70),
+    (NAME, 90),
+)
 """(column, narrowest width) in the order columns give way when the window is too narrow:
-Changes, Framework, Project, Version, Name."""
+Changes, Framework, Project, PROJECT_VER, Git, Name."""
+_UNTRANSLATED = ("#", "Git", "PROJECT_VER")
+"""Column titles that read the same in every language."""
+HEADER_TIPS = {
+    GIT: N_("git describe of the project at backup time"),
+    APP: N_("Version written into the firmware (PROJECT_VER)"),
+}
 NO_FLASHES = "—"
 """Flashed column of a version never flashed."""
 ORIGIN_LABELS = {Origin.MANUAL: N_("manual"), Origin.AUTO: N_("auto"), Origin.CLI: "CLI"}
 NAME_HINT = N_("Version name. Clear the field and confirm to restore the default name")
 FLASH_SETTINGS = N_("flash settings")
-
-
-def shown_version(version: Version) -> str:
-    """git describe and the app version, both when they differ; the app version only when
-    the build uses it (VersionParams.use_app_version)."""
-    describe, app = version.git_describe or "", version.shown_app_version or ""
-    if describe and app and app != describe:
-        return f"{describe} · {app}"
-    return describe or app
 
 
 def shown_framework(version: Version) -> str:
@@ -130,7 +133,8 @@ class VersionsTab(QWidget):
         "#",
         N_("Name"),
         N_("Created"),
-        N_("Version"),
+        "Git",
+        "PROJECT_VER",
         N_("Framework"),
         N_("Project"),
         N_("Origin"),
@@ -148,15 +152,15 @@ class VersionsTab(QWidget):
         self._owner = owner
         self._firmware: Firmware | None = None
         self._versions: list[Version] = []
-        self.backup_button = button(tr(BACK_UP), "ibtn")
-        self.backup_button.clicked.connect(lambda: owner.firmware_action("backup"))
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        top.addStretch(1)
-        top.addWidget(self.backup_button)
         self.table = QTableWidget(0, len(self.COLUMNS))
         self.table.setObjectName("versions")
-        self.table.setHorizontalHeaderLabels([tr(c) if c != "#" else c for c in self.COLUMNS])
+        self.table.setHorizontalHeaderLabels(
+            [c if c in _UNTRANSLATED else tr(c) for c in self.COLUMNS]
+        )
+        for column, tip in HEADER_TIPS.items():
+            title = self.table.horizontalHeaderItem(column)
+            if title is not None:
+                title.setToolTip(tr(tip))
         plain_table(self.table, ROW_PX)
         self.table.viewport().installEventFilter(self)  # refit columns, see eventFilter()
         self.table.customContextMenuRequested.connect(self._context_menu)
@@ -177,7 +181,6 @@ class VersionsTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        layout.addLayout(top)
         layout.addWidget(self.table)
         layout.addWidget(self.empty)
         layout.addWidget(self.footer)
@@ -205,7 +208,6 @@ class VersionsTab(QWidget):
         self._versions = store.for_firmware(firmware.id)
         flashes: Mapping[str, list[tuple[str, str]]] = store.flash_counts(firmware.id)
         locked = owner.is_locked(firmware.id) or firmware.read_only
-        self._show_backup(status, locked)
         self._filling = True
         self.table.setRowCount(len(self._versions))
         for row, version in enumerate(self._versions):
@@ -224,13 +226,6 @@ class VersionsTab(QWidget):
         self.table.setFixedHeight(header_height + ROW_PX * len(self._versions) + 2)
         if typing is not None:
             self._restore_typing(*typing)
-
-    def _show_backup(self, status: TrackStatus, locked: bool) -> None:
-        busy = self._owner.library.versions.busy(status.firmware_id)
-        self.backup_button.setText(tr(BACKING_UP) if busy else tr(BACK_UP))
-        flashable = status.state.flashable
-        self.backup_button.setEnabled(flashable and not busy and not locked)
-        self.backup_button.setToolTip("" if flashable else tr(STATE_TEXT[status.state]))
 
     def _fill_row(
         self,
@@ -252,7 +247,8 @@ class VersionsTab(QWidget):
         texts = (
             (0, seq, p.fg_3),
             (CREATED, QTableWidgetItem(minute(version.created_at)), p.fg_2),
-            (VERSION, QTableWidgetItem(shown_version(version)), p.fg_2),
+            (GIT, QTableWidgetItem(version.git_describe or ""), p.fg_2),
+            (APP, QTableWidgetItem(version.shown_app_version or ""), p.fg_2),
             (FRAMEWORK, QTableWidgetItem(shown_framework(version)), p.fg_2),
             (PROJECT, QTableWidgetItem(version.params.project or ""), p.fg_2),
             (ORIGIN, QTableWidgetItem(tr(ORIGIN_LABELS[version.origin])), p.fg_3),
@@ -267,7 +263,7 @@ class VersionsTab(QWidget):
                 flashed_tooltip(flashes)
                 if column == FLASHED
                 else item.text()
-                if column in (VERSION, FRAMEWORK, PROJECT, CHANGES)
+                if column in (GIT, APP, FRAMEWORK, PROJECT, CHANGES)
                 else ""
             )
             item.setToolTip(tip)
@@ -398,9 +394,9 @@ class VersionsTab(QWidget):
 
     def _fit_columns(self) -> None:
         """Every column gets what its content wants (or the width the user dragged it to);
-        when that is too wide, Changes, Framework, Project, Version and Name give way in
-        that order (elided, the tooltip has the full text). Note gets NOTE_MIN_WIDTH plus
-        whatever is left, so the table never scrolls sideways."""
+        when that is too wide, Changes, Framework, Project, PROJECT_VER, Git and Name give
+        way in that order (elided, the tooltip has the full text). Note gets NOTE_MIN_WIDTH
+        plus whatever is left, so the table never scrolls sideways."""
         if self._firmware is None:
             return
         header = self.table.horizontalHeader()
