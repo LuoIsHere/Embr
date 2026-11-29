@@ -27,6 +27,7 @@ from embr_testkit import (
 
 from embr.core.firmware.filecache import FileCache
 from embr.core.firmware.import_pio import (
+    ARDUINO_VERSION_HEADER,
     BOOT_APP0_IN_PACKAGE,
     BuildMissingError,
     EnvConfig,
@@ -37,6 +38,7 @@ from embr.core.firmware.import_pio import (
     PackageChoice,
     PioBuild,
     PioUnavailableError,
+    arduino_version,
     board_mcu,
     built_envs_below,
     configured_target,
@@ -761,3 +763,22 @@ def test_resolve_build_problems_make_it_incomplete(tmp_path: Path) -> None:
     resolution = resolve(_pio_firmware(ref), derived, FileCache(), now=NOW)
     assert resolution.state is ResolveState.INCOMPLETE
     assert problem in resolution.problems
+
+
+def test_arduino_version_of_a_package(tmp_path: Path) -> None:
+    package = tmp_path / "framework-arduinoespressif32"
+    package.mkdir()
+    assert arduino_version(package) is None
+    (package / "package.json").write_text(
+        '{"version": "3.20017.241212+sha.dcc1105b"}', encoding="utf-8"
+    )
+    assert arduino_version(package) == "3.20017.241212+sha.dcc1105b"  # as written
+    header = package / ARDUINO_VERSION_HEADER
+    header.parent.mkdir(parents=True)
+    header.write_text(
+        "#define ESP_ARDUINO_VERSION_MAJOR   2\n"
+        "#define ESP_ARDUINO_VERSION_MINOR   0\n"
+        "#define ESP_ARDUINO_VERSION_PATCH   17\n",
+        encoding="utf-8",
+    )
+    assert arduino_version(package) == "2.0.17"

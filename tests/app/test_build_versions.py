@@ -121,6 +121,8 @@ def test_backup_keeps_the_resolved_build(
     header = read_image_header(rig.app.read_bytes())
     assert header is not None and header.app_version is not None
     assert version.app_version == header.app_version == version.name  # no git: app version
+    assert version.params.project == header.project_name == "hello_esp32s3"
+    assert version.params.arduino_version is None
 
 
 def test_unchanged_content_returns_the_latest_version(
@@ -337,6 +339,11 @@ def test_pio_arduino_keeps_but_does_not_use_the_app_version(
     assert version.app_version is not None  # the Arduino core's text, kept as read
     assert version.shown_app_version is None
     assert version.name == minute(version.created_at)
+    # the descriptor's ESP-IDF version is the core's; the package says which core
+    header = read_image_header((rig.build / "firmware.bin").read_bytes())
+    assert header is not None and version.params.idf_version == header.idf_ver
+    assert version.params.arduino_version == "3.20017.241212+sha.dcc1105b"
+    assert version.params.project == f"{root.name} \u00b7 esp32-s3-devkitc-1"
 
 
 def test_pio_espidf_uses_the_app_version(
@@ -347,6 +354,8 @@ def test_pio_espidf_uses_the_app_version(
     assert no_git == [root]
     assert version.params.use_app_version
     assert version.app_version is not None and version.name == version.app_version
+    assert version.params.project == f"{root.name} \u00b7 esp32-s3-devkitc-1"
+    assert version.params.idf_version and version.params.arduino_version is None
 
 
 def test_a_blank_entry_is_kept_as_its_bytes(

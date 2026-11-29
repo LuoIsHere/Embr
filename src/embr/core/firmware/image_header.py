@@ -32,6 +32,8 @@ _BOOTLOADER_DESC_MAGIC = 0x50
 # (ESP-IDF esp_app_format)
 _APP_VERSION = 0x10
 _APP_VERSION_SIZE = 32
+_APP_PROJECT_NAME = 0x30
+_PROJECT_NAME_SIZE = 32
 _APP_IDF_VER = 0x70
 _BOOTLOADER_IDF_VER = 0x08
 _IDF_VER_SIZE = 32
@@ -68,6 +70,10 @@ class ImageHeader:
     (PROJECT_VER, by default `git describe` of the project at build time), NUL-stripped;
     None without an app descriptor or when the field is empty. Shown as written, never
     parsed: a project may set it to any text."""
+    project_name: str | None = None
+    """esp_app_desc_t.project_name at 0x30 (the CMake project name of an ESP-IDF build;
+    "arduino-lib-builder" in an Arduino build), NUL-stripped; None without an app
+    descriptor or when the field is empty."""
 
 
 def read_image_header(data: bytes) -> ImageHeader | None:
@@ -93,11 +99,15 @@ def read_image_header(data: bytes) -> ImageHeader | None:
     has_bootloader_desc = first[:1] == bytes([_BOOTLOADER_DESC_MAGIC])
     idf_ver: str | None = None
     app_version: str | None = None
+    project_name: str | None = None
     if has_app_desc != has_bootloader_desc:  # exactly one descriptor
         at = _APP_IDF_VER if has_app_desc else _BOOTLOADER_IDF_VER
         idf_ver = _c_string(desc[at : at + _IDF_VER_SIZE])
         if has_app_desc:
             app_version = _c_string(desc[_APP_VERSION : _APP_VERSION + _APP_VERSION_SIZE])
+            project_name = _c_string(
+                desc[_APP_PROJECT_NAME : _APP_PROJECT_NAME + _PROJECT_NAME_SIZE]
+            )
     size_code = image.flash_size_freq & 0xF0
     freq_code = image.flash_size_freq & 0x0F
     return ImageHeader(
@@ -115,6 +125,7 @@ def read_image_header(data: bytes) -> ImageHeader | None:
         has_bootloader_desc=has_bootloader_desc,
         idf_ver=idf_ver,
         app_version=app_version,
+        project_name=project_name,
     )
 
 

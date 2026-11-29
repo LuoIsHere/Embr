@@ -764,6 +764,7 @@ TEXT: dict[str, str] = {
     "Versions": "历史版本",
     "Created": "创建时间",
     "Version": "版本",
+    "Framework": "框架",
     "Origin": "来源",
     "Changes": "变化",
     "Flashed": "烧录",

@@ -745,6 +745,27 @@ def _espidf_files(build_dir: Path, app: Path) -> list[tuple[int, Path, EntryKind
     return files
 
 
+ARDUINO_VERSION_HEADER = Path("cores/esp32/esp_arduino_version.h")
+
+
+def arduino_version(folder: Path) -> str | None:
+    """The Arduino core version of a framework package: MAJOR.MINOR.PATCH from
+    ARDUINO_VERSION_HEADER, else the "version" of its package.json as written (PlatformIO's
+    own packages number it differently, 3.20017.x for core 2.0.17); None when neither
+    says."""
+    try:
+        text = (folder / ARDUINO_VERSION_HEADER).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    parts = [
+        re.search(rf"#define\s+ESP_ARDUINO_VERSION_{part}\s+(\d+)", text)
+        for part in ("MAJOR", "MINOR", "PATCH")
+    ]
+    if all(parts):
+        return ".".join(m.group(1) for m in parts if m)
+    return _package_version(folder)[1] or None
+
+
 def _package_version(folder: Path) -> tuple[tuple[int, ...], str]:
     try:
         data = _table(json.loads((folder / "package.json").read_text(encoding="utf-8")))

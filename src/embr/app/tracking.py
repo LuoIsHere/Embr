@@ -138,6 +138,7 @@ class Tracker:
         self._prints: dict[str, Fingerprint] = {}
         self._inputs: dict[str, tuple[Path, ...]] = {}
         self._resolutions: dict[str, Resolution] = {}
+        self._packages: dict[str, Path | None] = {}
         self._updated: dict[str, datetime.datetime] = {}
 
     def check(self, firmware_id: str, *, settle: bool = True) -> TrackStatus:
@@ -269,6 +270,11 @@ class Tracker:
             self._status[firmware_id] = dataclasses.replace(
                 status, state=state, updated_at=None, marks=marks
             )
+
+    def framework_package(self, firmware_id: str) -> Path | None:
+        """The Arduino framework package the last read of a PlatformIO build used; None
+        for other builds or when none was found."""
+        return self._packages.get(firmware_id)
 
     def confirm(self, firmware_id: str) -> TrackStatus:
         """Accept a NEEDS_CONFIRMATION status (tracking.accept() for tracking firmware,
@@ -448,6 +454,7 @@ class Tracker:
                 config=self._pio.env(ref),
                 cache=self._cache,
             )
+            self._packages[firmware.id] = build.package.path if build.package else None
         except PioBuildMissingError:
             return missing(firmware, N_(f"{ref.build_dir}: build output not found")), fallback
         except (PioBuildError, OSError) as exc:  # env removed from platformio.ini, bad files

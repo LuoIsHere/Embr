@@ -30,7 +30,7 @@ from embr.core import vcs
 from embr.core.firmware.files import archive_ref, entry_file, is_blank
 from embr.core.firmware.image_header import read_image_header
 from embr.core.firmware.import_idf import IdfBuildError, read_build
-from embr.core.firmware.import_pio import EnvRef, Framework, framework_of
+from embr.core.firmware.import_pio import EnvRef, Framework, arduino_version, framework_of
 from embr.core.firmware.kinds import EntryKind
 from embr.core.firmware.model import AddressSource, Entry, Firmware, FlashParams, Source
 from embr.core.firmware.store import default_name_archived
@@ -59,6 +59,11 @@ class Prepared:
     project_dir: Path | None
     """Folder whose git state is recorded; None when unknown."""
     use_app_version: bool
+    project: str | None
+    """PlatformIO: the project folder and env (see _pio_project); None for ESP-IDF, whose
+    project name copy() reads from the app image."""
+    arduino_package: Path | None
+    """Framework package of a PlatformIO Arduino build, else None."""
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,11 @@ class Copied:
     files: tuple[tuple[str, int], ...]
     """(sha256, size) of each entry, in the order of Prepared.firmware.entries."""
     app_version: str | None
+    idf_version: str | None
+    """From the app image."""
+    project_name: str | None
+    """From the app image."""
+    arduino_version: str | None
     git: GitState | None
 
 
@@ -115,6 +125,12 @@ class BuildVersions:
             ),
             project_dir=self._project_dir(firmware),
             use_app_version=self._uses_app_version(firmware),
+            project=_pio_project(firmware),
+            arduino_package=(
+                None
+                if self._uses_app_version(firmware)
+                else self._tracker.framework_package(firmware_id)
+            ),
         )
         self._running[firmware_id] = prepared
         return prepared
@@ -125,7 +141,7 @@ class BuildVersions:
         BuildChangedError when a file no longer has the content prepare() saw (the build
         is running again) or cannot be read."""
         files: list[tuple[str, int]] = []
-        app_version: str | None = None
+        header = None
         for entry, source in zip(prepared.firmware.entries, prepared.sources, strict=True):
             try:
                 data = b"\xff" * entry.size if source is None else source.read_bytes()
@@ -142,11 +158,18 @@ class BuildVersions:
                     building=True,
                 )
             files.append(self._ctx.archive.store(data))
-            if app_version is None and entry.kind == EntryKind.APP and entry.enabled:
+            if header is None and entry.kind == EntryKind.APP and entry.enabled:
                 header = read_image_header(data)
-                app_version = header.app_version if header is not None else None
         git = vcs.read_state(prepared.project_dir) if prepared.project_dir is not None else None
-        return Copied(tuple(files), app_version, git)
+        package = prepared.arduino_package
+        return Copied(
+            tuple(files),
+            app_version=header.app_version if header is not None else None,
+            idf_version=header.idf_ver if header is not None else None,
+            project_name=header.project_name if header is not None else None,
+            arduino_version=arduino_version(package) if package is not None else None,
+            git=git,
+        )
 
     def commit(
         self, prepared: Prepared, copied: Copied, *, origin: Origin, note: str = ""
@@ -170,8 +193,10 @@ class BuildVersions:
                     before=firmware.before,
                     after=firmware.after,
                     stub=firmware.stub,
-                    idf_version=prepared.status.idf_version,
+                    idf_version=prepared.status.idf_version or copied.idf_version,
                     use_app_version=prepared.use_app_version,
+                    project=prepared.project or copied.project_name,
+                    arduino_version=copied.arduino_version,
                 ),
                 entries=tuple(
                     _version_entry(e, sha, size)
@@ -374,6 +399,13 @@ class BuildVersions:
             return True
         env = EnvRef(Path(ref.path), ref.env)
         return framework_of(env.build_dir, self._tracker.pio.env(env)) != Framework.ARDUINO
+
+
+def _pio_project(firmware: Firmware) -> str | None:
+    ref = firmware.build_ref
+    if firmware.source != Source.PIO_BUILD or ref is None or not ref.env:
+        return None
+    return f"{Path(ref.path).name} · {ref.env}"
 
 
 def _version_entry(entry: Entry, sha256: str, size: int) -> VersionEntry:

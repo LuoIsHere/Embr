@@ -111,3 +111,15 @@ def test_non_images_return_none() -> None:
 def test_format_revision() -> None:
     assert [format_revision(r) for r in (0, 199, 301)] == ["v0.0", "v1.99", "v3.1"]
     assert format_revision(NO_MAX_REVISION) == "any"
+
+
+def test_project_name() -> None:
+    build = IDF / "esp32s3_hello" / "build"
+    description = json.loads((build / "project_description.json").read_text(encoding="utf-8"))
+    header = read_image_header(idf_app_path("esp32s3_hello").read_bytes())
+    assert header is not None and header.project_name == description["project_name"]
+    boot = read_image_header((build / "bootloader/bootloader.bin").read_bytes())
+    assert boot is not None and boot.project_name is None  # no app descriptor
+    arduino = FIXTURES / "pio/arduino_esp32_16mb/.pio/build/esp32dev/firmware.bin"
+    header = read_image_header(arduino.read_bytes())
+    assert header is not None and header.project_name == "arduino-lib-builder"

@@ -32,13 +32,14 @@ from embr.ui.workspace.header import BACK_UP, BACKING_UP
 
 COLUMN_WIDTHS = "version_columns"
 """settings.ini [ui]: widths the user dragged the version columns to, 0 = fit."""
-NAME, NOTE, PINNED = 1, 7, 8
-_DRAGGABLE = (1, 2, 3, 4, 5, 6)
+NAME, CREATED, VERSION, FRAMEWORK, PROJECT, ORIGIN, CHANGES, FLASHED = range(1, 9)
+NOTE, PINNED = 9, 10
+_DRAGGABLE = tuple(range(NAME, NOTE))
 """Name to Flashed; Note takes what is left, # and Pinned keep their width."""
 _MIN_COLUMN = 40
-_GIVE_WAY = ((5, 60), (3, 70), (1, 90))
+_GIVE_WAY = ((CHANGES, 60), (FRAMEWORK, 70), (PROJECT, 70), (VERSION, 70), (NAME, 90))
 """(column, narrowest width) in the order columns give way when the window is too narrow:
-Changes, Version, Name."""
+Changes, Framework, Project, Version, Name."""
 NO_FLASHES = "—"
 """Flashed column of a version never flashed."""
 ORIGIN_LABELS = {Origin.MANUAL: N_("manual"), Origin.AUTO: N_("auto"), Origin.CLI: "CLI"}
@@ -55,16 +56,40 @@ def shown_version(version: Version) -> str:
     return describe or app
 
 
+def shown_framework(version: Version) -> str:
+    """ "ESP-IDF <version>"; for a PlatformIO Arduino build (VersionParams.use_app_version
+    is False) "Arduino <version>" and, after a middle dot, the ESP-IDF version the Arduino
+    core was built with; "" when nothing is known."""
+    p = version.params
+    idf = f"ESP-IDF {p.idf_version}" if p.idf_version else ""
+    if p.use_app_version:
+        return idf
+    arduino = f"Arduino {p.arduino_version}" if p.arduino_version else "Arduino"
+    return f"{arduino} · {idf}" if idf else arduino
+
+
 def changes(version: Version, previous: Version | None) -> str:
     """Entries whose content differs from the previous version (by name, also added or
-    removed ones), then "flash settings" when chip, flash, reset or stub differ; "" for the
-    first version."""
+    removed ones; an added entry of the same kind and address as a removed one is shown
+    as "old -> new" with an arrow), then "flash settings" when chip, flash, reset or stub
+    differ; "" for the first version."""
     if previous is None:
         return ""
     now = {e.name: e.sha256 for e in version.entries}
     before = {e.name: e.sha256 for e in previous.entries}
-    names = [n for n in now if before.get(n) != now[n]]
-    names += [n for n in before if n not in now]
+    removed = [e for e in previous.entries if e.name not in now]
+    renamed: dict[str, str] = {}
+    for entry in version.entries:
+        if entry.name in before:
+            continue
+        old = next((r for r in removed if (r.kind, r.address) == (entry.kind, entry.address)), None)
+        if old is not None:
+            removed.remove(old)
+            renamed[entry.name] = old.name
+    names = [
+        f"{renamed[n]} \u2192 {n}" if n in renamed else n for n in now if before.get(n) != now[n]
+    ]
+    names += [e.name for e in removed]
     if version.chip != previous.chip or _settings(version.params) != _settings(previous.params):
         names.append(tr(FLASH_SETTINGS))
     return ", ".join(names)
@@ -106,6 +131,8 @@ class VersionsTab(QWidget):
         N_("Name"),
         N_("Created"),
         N_("Version"),
+        N_("Framework"),
+        N_("Project"),
         N_("Origin"),
         N_("Changes"),
         N_("Flashed"),
@@ -224,18 +251,24 @@ class VersionsTab(QWidget):
         self.table.setCellWidget(row, NAME, _cell(name))
         texts = (
             (0, seq, p.fg_3),
-            (2, QTableWidgetItem(minute(version.created_at)), p.fg_2),
-            (3, QTableWidgetItem(shown_version(version)), p.fg_2),
-            (4, QTableWidgetItem(tr(ORIGIN_LABELS[version.origin])), p.fg_3),
-            (5, QTableWidgetItem(changes(version, older)), p.fg_2),
-            (6, QTableWidgetItem(str(len(flashes)) if flashes else NO_FLASHES), p.fg_2),
+            (CREATED, QTableWidgetItem(minute(version.created_at)), p.fg_2),
+            (VERSION, QTableWidgetItem(shown_version(version)), p.fg_2),
+            (FRAMEWORK, QTableWidgetItem(shown_framework(version)), p.fg_2),
+            (PROJECT, QTableWidgetItem(version.params.project or ""), p.fg_2),
+            (ORIGIN, QTableWidgetItem(tr(ORIGIN_LABELS[version.origin])), p.fg_3),
+            (CHANGES, QTableWidgetItem(changes(version, older)), p.fg_2),
+            (FLASHED, QTableWidgetItem(str(len(flashes)) if flashes else NO_FLASHES), p.fg_2),
         )
         for column, item, color in texts:
             item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             item.setForeground(QColor(color))
             tip = (
-                flashed_tooltip(flashes) if column == 6 else item.text() if column in (3, 5) else ""
+                flashed_tooltip(flashes)
+                if column == FLASHED
+                else item.text()
+                if column in (VERSION, FRAMEWORK, PROJECT, CHANGES)
+                else ""
             )
             item.setToolTip(tip)
             self.table.setItem(row, column, item)
@@ -365,9 +398,9 @@ class VersionsTab(QWidget):
 
     def _fit_columns(self) -> None:
         """Every column gets what its content wants (or the width the user dragged it to);
-        when that is too wide, Changes, Version and Name give way in that order (elided,
-        the tooltip has the full text). Note gets NOTE_MIN_WIDTH plus whatever is left, so
-        the table never scrolls sideways."""
+        when that is too wide, Changes, Framework, Project, Version and Name give way in
+        that order (elided, the tooltip has the full text). Note gets NOTE_MIN_WIDTH plus
+        whatever is left, so the table never scrolls sideways."""
         if self._firmware is None:
             return
         header = self.table.horizontalHeader()

@@ -178,7 +178,7 @@ def test_default_name_adds_the_time_only_when_taken() -> None:
     assert default_name("abc1234-dirty", "2026-11-26T10:05:09", ["other"]) == "abc1234-dirty"
     assert (
         default_name("abc1234-dirty", "2026-11-26T10:05:09", ["abc1234-dirty"])
-        == "abc1234-dirty (2026-11-26 10:05)"
+        == "abc1234-dirty (2026-11-26 10:05:09)"
     )
 
 
@@ -191,7 +191,7 @@ def test_equal_default_names_get_the_creation_time(
     )
     other_fw = _insert(store, connection, git_describe="abc1234-dirty", firmware_id=OTHER_FW)
     assert first.name == "abc1234-dirty"
-    assert second.name == "abc1234-dirty (2026-11-26 11:30)"
+    assert second.name == "abc1234-dirty (2026-11-26 11:30:00)"
     assert other_fw.name == "abc1234-dirty"  # names are compared within one firmware
     assert not is_renamed(first) and not is_renamed(second)
 
@@ -226,7 +226,7 @@ def test_rename_and_restore_the_default(
     assert renamed.name == "Customer demo" == stored.name
     assert is_renamed(renamed)
     # restoring checks against the other versions, so the time is added again
-    assert store.rename(second.id, " ").name == "abc1234-dirty (2026-11-26 11:30)"
+    assert store.rename(second.id, " ").name == "abc1234-dirty (2026-11-26 11:30:00)"
     # the first version gets its plain name back once nobody else holds it
     store.rename(second.id, "Customer demo")
     store.rename(first.id, "Something")
@@ -324,3 +324,24 @@ def test_store_version_counts_its_changes(
     store.set_pinned(version.id, True)
     store.rename(version.id, "y")
     assert store.version == start + 4
+
+
+def test_project_and_arduino_version_are_kept(
+    store: VersionStore, connection: sqlite3.Connection
+) -> None:
+    params = VersionParams(
+        idf_version="v4.4.7-dirty",
+        use_app_version=False,
+        project="sensor \u00b7 esp32dev",
+        arduino_version="2.0.17",
+    )
+    version = _insert(store, connection, params=params)
+    stored = store.get(version.id)
+    assert stored is not None and stored.params == params
+    with connection:  # a row written before these keys existed
+        connection.execute(
+            "UPDATE versions SET params = ? WHERE id = ?", ('{"stub": true}', version.id)
+        )
+    stored = store.get(version.id)
+    assert stored is not None
+    assert (stored.params.project, stored.params.arduino_version) == (None, None)

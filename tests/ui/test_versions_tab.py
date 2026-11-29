@@ -16,16 +16,29 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 
 from embr.app import versions as app_versions
 from embr.app.merging import MergeOptions
-from embr.core.versions import Origin, Version
+from embr.core.versions import Origin, Version, VersionEntry, VersionParams
 from embr.ui import dialogs
 from embr.ui.window import EmbrWindow
-from embr.ui.workspace.versions import COLUMN_WIDTHS, NO_FLASHES, NOTE, PINNED, VersionsTab
+from embr.ui.workspace.versions import (
+    CHANGES,
+    COLUMN_WIDTHS,
+    FLASHED,
+    FRAMEWORK,
+    NAME,
+    NO_FLASHES,
+    NOTE,
+    ORIGIN,
+    PINNED,
+    PROJECT,
+    VersionsTab,
+    changes,
+    shown_framework,
+)
 from embr.ui.workspace.view import VERSIONS_TAB
 
 # pyright: reportPrivateUsage=false
 
 SAMPLE = Path(__file__).parents[1] / "fixtures/idf/esp32s3_hello"
-NAME = 1
 
 
 @pytest.fixture(autouse=True)
@@ -118,10 +131,12 @@ def test_rows_show_the_versions_newest_first(window: EmbrWindow, tmp_path: Path)
     assert [v.id for v in tab.shown] == [second.id, first.id]
     assert [_text(tab, r, 0) for r in (0, 1)] == ["#2", "#1"]
     assert _edit(tab, 0, NAME).text() == second.name
-    assert _text(tab, 0, 4) == "manual"
-    assert _text(tab, 0, 5) == "hello_esp32s3.bin"  # only the app changed
-    assert _text(tab, 1, 5) == ""  # the first version has nothing to compare with
-    assert _text(tab, 0, 6) == NO_FLASHES
+    assert _text(tab, 0, ORIGIN) == "manual"
+    assert _text(tab, 0, FRAMEWORK) == f"ESP-IDF {second.params.idf_version}"
+    assert _text(tab, 0, PROJECT) == second.params.project
+    assert _text(tab, 0, CHANGES) == "hello_esp32s3.bin"  # only the app changed
+    assert _text(tab, 1, CHANGES) == ""  # the first version has nothing to compare with
+    assert _text(tab, 0, FLASHED) == NO_FLASHES
     assert tab.footer.text().startswith("2 versions; deleting all would free ")
 
 
@@ -235,7 +250,7 @@ def test_a_build_changed_during_the_copy_adds_no_version(
 def test_dragged_column_widths_are_kept(window: EmbrWindow, tmp_path: Path) -> None:
     firmware_id, _ = _tracked(window, tmp_path)
     _backup(window, firmware_id)
-    window.resize(1400, 800)
+    window.resize(1800, 800)
     tab = _shown(window, firmware_id)
     view = window.firmware_view
     view.tab_group.button(VERSIONS_TAB).click()
@@ -245,7 +260,7 @@ def test_dragged_column_widths_are_kept(window: EmbrWindow, tmp_path: Path) -> N
     tab.table.horizontalHeader().resizeSection(NAME, 150)  # as a user dragging the edge
     assert tab.table.columnWidth(NAME) == 150
 
-    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0"
+    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0"
     assert VersionsTab(window)._chosen == {NAME: 150}
 
 
@@ -387,3 +402,49 @@ def test_merge_a_version(
     created_id = window.selected_firmware_id()
     assert created_id is not None
     assert window.library.firmware(created_id).name == f"{source_name} {version.name} (merged)"
+
+
+# --- cell texts ---------------------------------------------------------------------------
+
+
+def _version(*entries: VersionEntry, **params: Any) -> Version:
+    return Version(
+        id="v",
+        firmware_id="f",
+        seq=1,
+        name="n",
+        created_at="2026-11-29T16:59:02",
+        origin=Origin.MANUAL,
+        digest="d",
+        note="",
+        pinned=False,
+        app_version=None,
+        git_commit=None,
+        git_describe=None,
+        git_dirty=None,
+        chip="esp32s3",
+        params=VersionParams(**params),
+        build_path="",
+        entries=entries,
+    )
+
+
+def _entry(name: str, kind: str, address: int, sha: str) -> VersionEntry:
+    return VersionEntry(name, kind, address, sha * 64, 100, True)
+
+
+def test_framework_text() -> None:
+    assert shown_framework(_version(idf_version="v5.5")) == "ESP-IDF v5.5"
+    assert shown_framework(_version()) == ""
+    arduino = _version(idf_version="v4.4.7-dirty", use_app_version=False, arduino_version="2.0.17")
+    assert shown_framework(arduino) == "Arduino 2.0.17 \u00b7 ESP-IDF v4.4.7-dirty"
+    assert shown_framework(_version(use_app_version=False)) == "Arduino"
+
+
+def test_a_renamed_file_shows_old_and_new_names() -> None:
+    boot = _entry("bootloader.bin", "bootloader", 0x0, "b")
+    before = _version(boot, _entry("env_test.bin", "app", 0x10000, "a"))
+    renamed = _version(boot, _entry("embr_renamed.bin", "app", 0x10000, "c"))
+    assert changes(renamed, before) == "env_test.bin \u2192 embr_renamed.bin"
+    moved = _version(boot, _entry("embr_renamed.bin", "app", 0x20000, "c"))
+    assert changes(moved, before) == "embr_renamed.bin, env_test.bin"  # another address

@@ -40,8 +40,9 @@ class VersionEntry:
 
 @dataclass(frozen=True)
 class VersionParams:
-    """Flash settings of the build at the time of the version. Defaults match a firmware
-    document's defaults, so a key missing from older or newer rows reads sensibly."""
+    """Flash settings and build facts at the time of the version. Defaults match a
+    firmware document's defaults, so a key missing from older or newer rows reads
+    sensibly."""
 
     flash_mode: str = "keep"
     flash_freq: str = "keep"
@@ -54,6 +55,11 @@ class VersionParams:
     """Whether app_version means something for this build and is used for the default name
     and shown. False for Arduino builds, whose app descriptor holds the Arduino core's own
     version text rather than anything about the sketch."""
+    project: str | None = None
+    """The project the build came from: the ESP-IDF project name, or the project folder and
+    env name joined by a middle dot for a PlatformIO build."""
+    arduino_version: str | None = None
+    """Version of the Arduino framework package of a PlatformIO Arduino build."""
 
 
 @dataclass(frozen=True)
@@ -114,22 +120,27 @@ def base_name(git_describe: str | None, app_version: str | None, created_at: str
 
 
 def default_name(base: str, created_at: str, taken: Iterable[str]) -> str:
-    """`base`, or "<base> (YYYY-MM-DD HH:MM)" when another version of the same firmware is
-    already called `base`, so a run of builds with the same describe text (no new commit,
-    a fixed PROJECT_VER) does not produce a list of equal names."""
-    return f"{base} ({minute(created_at)})" if base in set(taken) else base
+    """`base`, or "<base> (YYYY-MM-DD HH:MM:SS)" when another version of the same firmware
+    is already called `base`, so a run of builds with the same describe text (no new
+    commit, a fixed PROJECT_VER) does not produce a list of equal names."""
+    return f"{base} ({second(created_at)})" if base in set(taken) else base
 
 
 def is_renamed(version: Version) -> bool:
     """The name differs from both default spellings (with and without the time). Both are
     computed from the stored fields, so no default name has to be stored."""
     base = base_name(version.git_describe, version.shown_app_version, version.created_at)
-    return version.name not in (base, f"{base} ({minute(version.created_at)})")
+    return version.name not in (base, f"{base} ({second(version.created_at)})")
 
 
 def minute(created_at: str) -> str:
     """ "2026-11-26T10:05:09" -> "2026-11-26 10:05"."""
     return created_at[:16].replace("T", " ")
+
+
+def second(created_at: str) -> str:
+    """ "2026-11-26T10:05:09" -> "2026-11-26 10:05:09"."""
+    return created_at[:19].replace("T", " ")
 
 
 class VersionStore:
@@ -367,6 +378,8 @@ def _row(version: Version) -> tuple[object, ...]:
         "stub": p.stub,
         "idf_version": p.idf_version,
         "use_app_version": p.use_app_version,
+        "project": p.project,
+        "arduino_version": p.arduino_version,
     }
     return (
         version.id,
@@ -439,6 +452,8 @@ def _params(text: str) -> VersionParams:
         stub=flag_or("stub", default.stub),
         idf_version=idf if isinstance(idf, str) else None,
         use_app_version=flag_or("use_app_version", default.use_app_version),
+        project=_opt_str(raw.get("project")),
+        arduino_version=_opt_str(raw.get("arduino_version")),
     )
 
 
