@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -51,8 +52,25 @@ class AppPaths:
         return self.temp / "embr.lock"
 
     @property
+    def ports(self) -> Path:
+        """temp/ports: one lock file per serial port in use (see port_lock_path)."""
+        return self.temp / "ports"
+
+    @property
     def settings(self) -> Path:
         return self.root / "settings.ini"
+
+
+_UNSAFE = re.compile(r"[^a-z0-9._-]")
+
+
+def port_lock_path(paths: AppPaths, device: str) -> Path:
+    """temp/ports/port-<device>.lock: the device name lowercased, every character other
+    than a-z, 0-9, ".", "_" and "-" replaced by "_" (COM7 -> port-com7.lock,
+    rfc2217://host:4000 -> port-rfc2217___host_4000.lock). The fixed prefix keeps the
+    name clear of reserved device names: on Windows 10 "com7.lock" opens the port COM7
+    itself, not a file."""
+    return paths.ports / f"port-{_UNSAFE.sub('_', device.lower())}.lock"
 
 
 def default_root() -> Path:

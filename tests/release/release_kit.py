@@ -766,7 +766,7 @@ class EmbrApp:
     window: Any
     """embr.ui.window.EmbrWindow"""
     lock: Any
-    """embr.core.storage.lock.InstanceLock"""
+    """embr.core.storage.lock.FileLock"""
     _saved_env: dict[str, str | None] = field(default_factory=lambda: dict[str, str | None]())
     _saved_tempdir: str | None = None
     closed: bool = False
@@ -806,7 +806,7 @@ def start_embr(root: Path, language: Any = None, *, show: bool = True) -> EmbrAp
     from PySide6.QtCore import QLocale
 
     from embr.app.context import open_context
-    from embr.core.storage.lock import InstanceLock
+    from embr.core.storage.lock import FileLock
     from embr.core.storage.paths import AppPaths, clear_temp, is_writable, prepare
     from embr.core.storage.settings import Settings
     from embr.i18n import SETTINGS_KEY, effective, set_language
@@ -818,7 +818,7 @@ def start_embr(root: Path, language: Any = None, *, show: bool = True) -> EmbrAp
     if not is_writable(paths.root):
         pytest.fail(f"{root} is not writable")
     paths.temp.mkdir(parents=True, exist_ok=True)
-    lock = InstanceLock(paths.lock_file)
+    lock = FileLock(paths.lock_file)
     if not lock.acquire():
         pytest.fail(f"{root} is in use by another Embr")
     saved_env = {k: os.environ.get(k) for k in ("TMP", "TEMP")}

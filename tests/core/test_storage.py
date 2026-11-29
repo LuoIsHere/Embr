@@ -1,4 +1,4 @@
-"""core/storage: data layout, single-instance lock, ids, embr.sqlite, TOML documents and
+"""core/storage: data layout, file locks, ids, embr.sqlite, TOML documents and
 settings.ini."""
 
 import hashlib
@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -28,8 +29,14 @@ from embr.core.storage.database import (
 )
 from embr.core.storage.documents import Document, damage_reason, load_document, save_document
 from embr.core.storage.ids import is_id, new_id, unique_name
-from embr.core.storage.lock import InstanceLock
-from embr.core.storage.paths import AppPaths, clear_temp, is_writable, prepare
+from embr.core.storage.lock import FileLock
+from embr.core.storage.paths import (
+    AppPaths,
+    clear_temp,
+    is_writable,
+    port_lock_path,
+    prepare,
+)
 from embr.core.storage.settings import Settings
 
 CROCKFORD_ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
@@ -86,8 +93,8 @@ def test_clear_temp_keeps_lock_data_and_logs(tmp_path: Path) -> None:
 # --- lock --------------------------------------------------------------------------------
 
 _LOCK_PROBE = (
-    "import sys; from pathlib import Path; from embr.core.storage.lock import InstanceLock; "
-    "print(InstanceLock(Path(sys.argv[1])).acquire())"
+    "import sys; from pathlib import Path; from embr.core.storage.lock import FileLock; "
+    "print(FileLock(Path(sys.argv[1])).acquire())"
 )
 
 
@@ -104,9 +111,9 @@ def _other_process_acquires(path: Path) -> bool:
     return proc.stdout.strip() == "True"
 
 
-def test_instance_lock_is_exclusive_until_released(tmp_path: Path) -> None:
+def test_file_lock_is_exclusive_until_released(tmp_path: Path) -> None:
     path = tmp_path / "embr.lock"
-    lock = InstanceLock(path)
+    lock = FileLock(path)
     assert lock.acquire()
     try:
         assert lock.held
@@ -118,6 +125,30 @@ def test_instance_lock_is_exclusive_until_released(tmp_path: Path) -> None:
     assert not lock.held
     lock.release()  # safe to call twice
     assert _other_process_acquires(path)
+
+
+def test_file_lock_excludes_a_second_holder_in_the_same_process(tmp_path: Path) -> None:
+    path = tmp_path / "ports" / "port-com7.lock"
+    first, second = FileLock(path), FileLock(path)
+    with first as taken:
+        assert taken
+        assert first.acquire()  # the holder asking again keeps it
+        started = time.monotonic()
+        assert not second.acquire()
+        assert time.monotonic() - started < 1  # refused at once, no waiting
+        assert not second.held
+    assert second.acquire()
+    second.release()
+
+
+def test_port_lock_path(tmp_path: Path) -> None:
+    paths = AppPaths(tmp_path)
+    assert paths.ports == tmp_path / "temp" / "ports"
+    assert port_lock_path(paths, "COM7") == paths.ports / "port-com7.lock"
+    assert port_lock_path(paths, "com7") == port_lock_path(paths, "COM7")
+    assert port_lock_path(paths, "COM250").name == "port-com250.lock"
+    name = port_lock_path(paths, "rfc2217://Host:4000").name
+    assert name == "port-rfc2217___host_4000.lock"
 
 
 # --- ids ---------------------------------------------------------------------------------

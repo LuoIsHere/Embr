@@ -1,4 +1,6 @@
-"""Single-instance lock: a Windows file lock released by the OS when the process ends."""
+"""File locks: a Windows lock on a file's first byte, released by the OS when the process
+ends (also on a crash). The path names what is locked: temp/embr.lock for the single GUI
+instance, temp/ports/port-<name>.lock for a serial port (see paths.port_lock_path)."""
 
 import contextlib
 import msvcrt
@@ -7,9 +9,9 @@ from pathlib import Path
 from types import TracebackType
 
 
-class InstanceLock:
-    """Lock on a file (normally temp/embr.lock). Only one holder per file at a time;
-    two Embr copies in different folders use different files and do not conflict."""
+class FileLock:
+    """Lock on one file. Only one holder per file at a time, across processes; two Embr
+    copies in different folders use different files and do not conflict."""
 
     def __init__(self, path: Path) -> None:
         self.path = path

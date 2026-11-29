@@ -85,7 +85,7 @@ def run_gui() -> int:
     TMP/TEMP to temp/ before Qt starts, open the data (migrations; a damaged database is
     offered a backup), window."""
     from embr.core.logs.crash import CrashLog
-    from embr.core.storage.lock import InstanceLock
+    from embr.core.storage.lock import FileLock
     from embr.core.storage.paths import AppPaths, clear_temp, default_root, is_writable, prepare
 
     restart = False
@@ -96,7 +96,7 @@ def run_gui() -> int:
     if not _usable_folders(paths):
         return 1
     paths.temp.mkdir(parents=True, exist_ok=True)
-    lock = InstanceLock(paths.lock_file)
+    lock = FileLock(paths.lock_file)
     if not lock.acquire():
         return _fatal(tr(ALREADY_RUNNING).format(root=paths.root))
     crash = CrashLog(paths.logs)
