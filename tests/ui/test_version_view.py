@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QLabel, QLineEdit
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 
 from embr.app import versions as app_versions
 from embr.app.checklist import CheckItem, CheckState
@@ -15,6 +15,7 @@ from embr.core.firmware.model import Firmware
 from embr.core.serial import ConnectionType, PortInfo
 from embr.core.versions import Origin, Version
 from embr.ui.window import EmbrWindow
+from embr.ui.workspace.header import NOTES_GAP
 from embr.ui.workspace.view import VERSIONS_TAB
 
 # pyright: reportPrivateUsage=false
@@ -162,3 +163,28 @@ def test_a_rename_updates_the_banner_and_header(window: EmbrWindow, tmp_path: Pa
     window.changed()
     assert "Customer demo" in window.firmware_view.banner.text.text()
     assert "#1 Customer demo" in _header_texts(window)
+
+
+def test_the_gap_above_the_banner_is_kept_only_while_it_shows(
+    window: EmbrWindow, tmp_path: Path
+) -> None:
+    _viewed(window, tmp_path)
+    view = window.firmware_view
+    assert not view.banner.isHidden() and view._body.contentsMargins().top() == 10
+    window.leave_version()
+    assert view.banner.isHidden() and view._body.contentsMargins().top() == 0
+
+
+def test_the_notes_follow_the_files_updated_time(window: EmbrWindow, tmp_path: Path) -> None:
+    _viewed(window, tmp_path)
+    window.leave_version()
+    window.resize(3000, 800)  # wider than the notes may grow
+    window.show()
+    QApplication.processEvents()
+    header = window.header
+    header.files_updated.setText("Files updated 17:06:07")
+    header.files_updated.show()
+    QApplication.processEvents()
+    shown = header.files_updated
+    assert shown.width() <= shown.sizeHint().width()  # no blank stretch after its text
+    assert header.notes.x() - (shown.x() + shown.width()) == NOTES_GAP

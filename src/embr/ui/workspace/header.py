@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -73,6 +74,7 @@ class Header(QWidget):
         small(self.notes)
         self._notes_tip = ""
         self.files_updated = label("", tone="3")
+        self.files_updated.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         small(self.files_updated)
         self.files_updated.hide()
         self.menu_button = button("⋯", "ibtn", tooltip=tr("Firmware actions"))
@@ -109,6 +111,7 @@ class Header(QWidget):
         bottom.setSpacing(NOTES_GAP)
         bottom.addWidget(self.files_updated)
         bottom.addWidget(self.notes, 1)
+        bottom.addStretch(0)  # past the notes' maximum width, not between the two labels
         layout.addLayout(bottom)
 
     def _update_reveal(self) -> None:

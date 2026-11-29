@@ -67,8 +67,8 @@ class FirmwareView(QWidget):
         tab_line = QFrame()
         tab_line.setObjectName("tabline")
         tab_line.setLayout(self.tabs)
-        body = QVBoxLayout()
-        body.setContentsMargins(14, 10, 14, 0)
+        body = self._body = QVBoxLayout()
+        body.setContentsMargins(14, 0, 14, 0)
         body.addWidget(self.banner)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -108,6 +108,8 @@ class FirmwareView(QWidget):
         self.params.show_firmware(firmware)
         self.records.show_firmware(firmware)
         self._show_versions(status)
+        # the gap above a banner only while one is shown: the page has its own top margin
+        self._body.setContentsMargins(14, 0 if self.banner.isHidden() else 10, 14, 0)
 
     def _show_versions(self, status: TrackStatus) -> None:
         """Only tracking firmware have versions: for others the tab is hidden, and when it
