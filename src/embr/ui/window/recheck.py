@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from embr.app.refresh import REFRESH_SECONDS, RefreshSchedule
 from embr.core.firmware.tracking import ResolveState
+from embr.core.storage.database import data_version
 
 if TYPE_CHECKING:
     from embr.ui.window.main import EmbrWindow
@@ -53,6 +54,9 @@ class RecheckController:
         self._round_timer = QTimer(window)
         self._round_timer.setInterval(REFRESH_SECONDS * 1000)
         self._round_timer.timeout.connect(self.start_round)
+        self._outside = self._outside_state()
+        """What another process may change, as last seen: the database's data_version and
+        the names of the project and firmware files."""
 
     def start(self) -> None:
         """Start the periodic rounds."""
@@ -149,8 +153,39 @@ class RecheckController:
         finally:
             self._checking = False
 
+    def _outside_state(self) -> tuple[int, frozenset[str]]:
+        context = self._window.context
+        folders = (context.paths.projects, context.paths.firmwares)
+        names = frozenset(
+            f"{folder.name}/{path.name}"
+            for folder in folders
+            if folder.is_dir()
+            for path in folder.glob("*.toml")
+        )
+        return data_version(context.database), names
+
+    def look_outside(self) -> None:
+        """Another Embr process (the command line) may have written records, versions or
+        new project and firmware files: on activation and at every round, compare what it
+        can change with what was seen, and refresh only when that differs. A changed
+        database rebuilds the page (Records and Versions tabs) and the sidebar; new or
+        removed files only the sidebar. Not during a job, behind a dialog or menu, or while
+        minimized: the difference stays and is found next time. A field being edited is
+        kept, as for any refresh (EmbrWindow.refresh_workspace)."""
+        w = self._window
+        if w.closed or w.busy() or w.isMinimized() or modal_open():
+            return
+        state = self._outside_state()
+        before, self._outside = self._outside, state
+        if state[0] != before[0]:
+            w.context.history.changed_elsewhere()
+            w.changed()
+        elif state[1] != before[1]:
+            w.refresh_tree()
+
     def start_round(self) -> None:
         w = self._window
+        self.look_outside()
         if w.closed or w.busy() or w.isMinimized() or self._round:
             return
         existing = [f.id for f in w.context.firmware.all()]

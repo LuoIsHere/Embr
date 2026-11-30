@@ -628,6 +628,7 @@ class EmbrWindow(FrameWindow):
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.recheck.look_outside()
             self.recheck.request()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:

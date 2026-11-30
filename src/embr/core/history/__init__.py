@@ -108,8 +108,14 @@ class History:
 
     @property
     def version(self) -> int:
-        """Goes up with every add(), so a view can tell whether the records changed."""
+        """Goes up with every add() and changed_elsewhere(), so a view can tell whether the
+        records changed."""
         return self._version
+
+    def changed_elsewhere(self) -> None:
+        """Another connection (the command line) wrote to the database: views built from
+        the records are built again."""
+        self._version += 1
 
     def add(self, record: FlashRecord) -> None:
         """Insert a record and its entries in one transaction. The MAC is stored normalized.

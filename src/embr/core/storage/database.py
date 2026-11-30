@@ -77,6 +77,12 @@ def open_database(path: Path, backup_root: Path, *, migrate: bool = True) -> sql
     return connection
 
 
+def data_version(connection: sqlite3.Connection) -> int:
+    """PRAGMA data_version: changes when another connection (another process) commits a
+    write; this connection's own writes leave it as it is."""
+    return int(connection.execute("PRAGMA data_version").fetchone()[0])
+
+
 @contextmanager
 def write_transaction(connection: sqlite3.Connection) -> Generator[None]:
     """BEGIN IMMEDIATE ... COMMIT (ROLLBACK on an exception): the database write lock is
