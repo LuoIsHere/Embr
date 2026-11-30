@@ -91,6 +91,7 @@ from embr.core.flasher.protocol import InfoEvent
 from embr.core.project import Project, ProjectDefaults
 from embr.core.storage.documents import DamagedDocument, keep_damaged_copy
 from embr.core.storage.ids import unique_name
+from embr.core.storage.names import check_name, clean_name
 from embr.i18n import N_
 
 UNTITLED = "untitled"
@@ -333,11 +334,13 @@ class Library:
         return self._ctx.projects.get(project_id)
 
     def create_project(self, name: str, notes: str = "") -> Project:
-        """Empty name becomes UNTITLED; the name is made unique."""
-        return self._ctx.projects.create(name.strip() or UNTITLED, notes)
+        """Empty name becomes UNTITLED; the name is made unique. ValueError for a character
+        a name cannot contain (storage.names)."""
+        return self._ctx.projects.create(check_name(name.strip()) or UNTITLED, notes)
 
     def rename_project(self, project_id: str, name: str) -> Project:
-        """ValueError for an empty name; otherwise made unique."""
+        """ValueError for an empty name or a character a name cannot contain; otherwise
+        made unique."""
         return self._ctx.projects.rename(project_id, _required(name))
 
     def set_project_notes(self, project_id: str, notes: str) -> Project:
@@ -415,8 +418,9 @@ class Library:
         self, name: str = "", project_id: str | None = None, device: str = ""
     ) -> Firmware:
         """New fixed firmware. In a project it copies the project defaults; standalone it
-        uses default-reset / hard-reset. An empty name becomes UNTITLED."""
-        name = name.strip() or UNTITLED
+        uses default-reset / hard-reset. An empty name becomes UNTITLED. ValueError for a
+        character a name cannot contain (storage.names)."""
+        name = check_name(name.strip()) or UNTITLED
         if project_id is None:
             return self._ctx.firmware.create(name)
         return self._ctx.projects.create_firmware(
@@ -424,7 +428,8 @@ class Library:
         )
 
     def rename_firmware(self, firmware_id: str, name: str) -> Firmware:
-        """ValueError for an empty name; otherwise made unique within the scope."""
+        """ValueError for an empty name or a character a name cannot contain; otherwise
+        made unique within the scope."""
         firmware = self._ctx.firmware.rename(firmware_id, _required(name))
         self._tracker.invalidate(firmware_id)
         return firmware
@@ -443,7 +448,7 @@ class Library:
         Records are not copied."""
         source = self._ctx.firmware.get(firmware_id)
         copy = self._ctx.firmware.create(
-            f"{source.name} copy",
+            clean_name(f"{source.name} copy"),
             source=Source.ARCHIVED if source.source == Source.ARCHIVED else Source.MANUAL,
             project_id=source.project_id,
             device=source.device,
@@ -493,7 +498,7 @@ class Library:
             raise AlreadyTrackedError(
                 f"{build.build_dir} is already followed by '{tracked.name}'", tracked.id
             )
-        stem = name.strip() or default_firmware_name(build)
+        stem = check_name(name.strip()) or clean_name(default_firmware_name(build))
         if project_id is None:
             firmware = self._ctx.firmware.create(stem, source=Source.IDF_BUILD)
         else:
@@ -612,11 +617,12 @@ class Library:
                 ref = EnvRef(root, env)
                 if not is_built(ref):
                     raise PlanError(f"{env}: not built (no .bin in {ref.build_dir})")
+                name = clean_name(env)  # the env itself stays in build_ref
                 if project_id is None:
-                    firmware = self._ctx.firmware.create(env, source=Source.PIO_BUILD)
+                    firmware = self._ctx.firmware.create(name, source=Source.PIO_BUILD)
                 else:
                     firmware = self._ctx.projects.create_firmware(
-                        self._ctx.firmware, project_id, env, device=device, source=Source.PIO_BUILD
+                        self._ctx.firmware, project_id, name, device=device, source=Source.PIO_BUILD
                     )
                 created.append(firmware)
                 firmware.build_ref = BuildRef(str(root), env)
@@ -1169,10 +1175,12 @@ def _entry(firmware: Firmware, entry_id: str) -> Entry:
 
 
 def _required(name: str) -> str:
+    """A name typed for a rename: stripped, not empty, no character a name cannot contain
+    (storage.names). ValueError otherwise."""
     name = name.strip()
     if not name:
         raise ValueError("the name cannot be empty")
-    return name
+    return check_name(name)
 
 
 def _is_untitled(name: str) -> bool:

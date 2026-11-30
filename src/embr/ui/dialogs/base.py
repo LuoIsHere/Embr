@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from embr.app.library import Library
 from embr.i18n import tr
-from embr.ui.widgets import button, label
+from embr.ui.widgets import button, label, limit_name
 
 
 class Dialog(QDialog):
@@ -160,10 +160,21 @@ def ask_choice(
 
 
 def ask_text(
-    parent: QWidget, title: str, caption: str, value: str, note: str, ok: str
+    parent: QWidget,
+    title: str,
+    caption: str,
+    value: str,
+    note: str,
+    ok: str,
+    *,
+    name: bool = False,
 ) -> str | None:
+    """One line of text; None when cancelled or left empty. name=True: a project, group or
+    firmware name (widgets.limit_name, the proposed value cleaned)."""
     dialog = Dialog(parent, title, ok, danger=False)
     edit = QLineEdit(value)
+    if name:
+        limit_name(edit, clean=True)
     edit.selectAll()
     dialog.field(caption, edit)
     if note:

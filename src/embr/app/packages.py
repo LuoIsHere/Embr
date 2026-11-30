@@ -36,6 +36,7 @@ from embr.core.firmware.model import Entry, Firmware, FlashParams, Source
 from embr.core.package import PACKAGE_SUFFIX, Package, PackageFile, read_package, write_package
 from embr.core.project import Project
 from embr.core.storage.ids import new_id
+from embr.core.storage.names import clean_name
 from embr.i18n import N_
 
 _NOT_IN_FILE_NAMES = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -167,7 +168,8 @@ class Packager:
                     project_id = placement.project_id
                     device = placement.device if project_id is not None else ""
                 else:
-                    project_id, device = projects[firmware.project_id], firmware.device
+                    project_id = projects[firmware.project_id]
+                    device = clean_name(firmware.device)  # as the project's groups
                     if device and device not in self._ctx.projects.get(project_id).devices:
                         self._ctx.projects.add_group(project_id, device)
                 created = self._create_firmware(firmware, project_id, device, origin)
@@ -250,11 +252,13 @@ class Packager:
 
     def _create_project(self, project: Project) -> Project:
         created = self._ctx.projects.create(
-            project.name, notes=project.notes, defaults=dataclasses.replace(project.defaults)
+            clean_name(project.name),
+            notes=project.notes,
+            defaults=dataclasses.replace(project.defaults),
         )
         try:
             created.tags = list(project.tags)
-            created.devices = list(project.devices)
+            created.devices = list(dict.fromkeys(clean_name(d) for d in project.devices))
             self._ctx.projects.save(created)
         except BaseException:  # created but not yet known to the caller's rollback
             with contextlib.suppress(KeyError, OSError):
@@ -266,7 +270,7 @@ class Packager:
         self, firmware: Firmware, project_id: str | None, device: str, origin: str
     ) -> Firmware:
         created = self._ctx.firmware.create(
-            firmware.name,
+            clean_name(firmware.name),
             source=Source.ARCHIVED,
             project_id=project_id,
             device=device,

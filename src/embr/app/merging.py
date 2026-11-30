@@ -21,6 +21,7 @@ from embr.core.flasher.merge import MergeInput, merge_args, merge_image
 from embr.core.flasher.plan import FlashSettings
 from embr.core.storage.atomic import write_whole
 from embr.core.storage.ids import new_id
+from embr.core.storage.names import clean_name
 from embr.i18n import N_
 
 
@@ -115,7 +116,7 @@ class Merger:
         if not options.add_to_list:
             return None
         created = self._ctx.firmware.create(
-            f"{firmware.name} (merged)",
+            clean_name(f"{firmware.name} (merged)"),
             source=Source.MANUAL,
             project_id=firmware.project_id,
             device=firmware.device,

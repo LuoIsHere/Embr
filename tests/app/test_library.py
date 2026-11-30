@@ -694,3 +694,33 @@ def test_folder_outlives_its_files(library: Library, tmp_path: Path) -> None:
     assert Path(library.firmware(firmware.id).folder) == app.parent
     with pytest.raises(FolderError):
         library.add_files(firmware.id, [data])
+
+
+def test_a_name_with_a_forbidden_character_is_refused(library: Library) -> None:
+    project = library.create_project("Station")
+    library.add_group(project.id, "board")
+    firmware = library.create_firmware("fw", project.id)
+    for typed in ("a/b", "a:b", 'a"b', "a|b"):
+        with pytest.raises(ValueError, match="a name cannot contain"):
+            library.create_project(typed)
+        with pytest.raises(ValueError, match="a name cannot contain"):
+            library.rename_project(project.id, typed)
+        with pytest.raises(ValueError, match="a name cannot contain"):
+            library.add_group(project.id, typed)
+        with pytest.raises(ValueError, match="a name cannot contain"):
+            library.rename_group(project.id, "board", typed)
+        with pytest.raises(ValueError, match="a name cannot contain"):
+            library.create_firmware(typed, project.id)
+        with pytest.raises(ValueError, match="a name cannot contain"):
+            library.rename_firmware(firmware.id, typed)
+    assert library.rename_firmware(firmware.id, "主板 · v1 (2)").name == "主板 · v1 (2)"
+
+
+def test_an_older_name_with_a_forbidden_character_stays_until_renamed(
+    library: Library, context: AppContext
+) -> None:
+    # written by an Embr that did not limit names
+    older = context.firmware.create("S3/main")
+    assert library.firmware(older.id).name == "S3/main"
+    assert library.duplicate_firmware(older.id).name == "S3_main copy"
+    assert library.rename_firmware(older.id, "S3 main").name == "S3 main"

@@ -32,6 +32,7 @@ from embr.ui.widgets import (
     elided,
     field_caption,
     label,
+    limit_name,
     small,
     tag,
     titled_box,
@@ -73,7 +74,7 @@ class ParamsTab(QWidget):
         locked = self._owner.is_locked(firmware.id) or firmware.read_only
         editable: frozenset[str] = frozenset() if locked else editable_params(firmware)
         self._row = 0
-        name = QLineEdit(firmware.name)
+        name = limit_name(QLineEdit(firmware.name))
         name.setMaximumWidth(420)
         name.setReadOnly(locked)
         name.editingFinished.connect(lambda: self._rename(name))

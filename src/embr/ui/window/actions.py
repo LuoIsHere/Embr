@@ -197,6 +197,7 @@ class LibraryActions:
                 firmware.name,
                 tr(RENAME_IN_PROJECT if firmware.project_id else RENAME_STANDALONE),
                 tr("Rename"),
+                name=True,
             )
             if text:
                 renamed = self._window.library.rename_firmware(firmware_id, text)
@@ -482,6 +483,7 @@ class LibraryActions:
                     "</b> with the files of this version. A duplicate name gets a numeric suffix."
                 ),
                 tr("Save"),
+                name=True,
             )
             if not text:
                 return
@@ -835,6 +837,7 @@ class LibraryActions:
             files[0].stem,
             tr(f"{len(files)} file(s) from {files[0].parent}"),
             tr("Create"),
+            name=True,
         )
         if name is None:
             return

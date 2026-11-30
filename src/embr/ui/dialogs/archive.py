@@ -15,13 +15,14 @@ from embr.core.firmware.files import local_file
 from embr.core.firmware.model import Entry
 from embr.i18n import tr
 from embr.ui.dialogs.base import Dialog
+from embr.ui.widgets import limit_name
 
 
 def archive_version(
     parent: QWidget, source_name: str, default_name: str, entries: list[Entry]
 ) -> tuple[str, str] | None:
     dialog = Dialog(parent, tr("Archive this version"), tr("Archive"), danger=False)
-    name = QLineEdit(default_name)
+    name = limit_name(QLineEdit(default_name), clean=True)
     dialog.field(tr("Name"), name)
     notes = QLineEdit()
     notes.setPlaceholderText(tr("why this version is kept"))

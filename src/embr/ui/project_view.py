@@ -28,6 +28,7 @@ from embr.ui.widgets import (
     clear_layout,
     field_caption,
     label,
+    limit_name,
     small,
     tag,
     titled_box,
@@ -79,7 +80,7 @@ class ProjectView(QScrollArea):
         grid.setColumnStretch(1, 1)
         self._grid, self._row = grid, 0
         self._fields: list[QWidget] = []
-        name = QLineEdit(project.name)
+        name = limit_name(QLineEdit(project.name))
         name.setMaximumWidth(420)
         name.editingFinished.connect(lambda: self._rename(name))
         self._add(tr("Name"), self._with_note(name, tr("unique across all projects")))
@@ -186,7 +187,7 @@ class ProjectView(QScrollArea):
             column.addWidget(label(tr("no groups yet"), tone="3"))
         for group in project.devices:
             count = sum(1 for f in members if f.device == group)
-            name = QLineEdit(group)
+            name = limit_name(QLineEdit(group))
             name.editingFinished.connect(lambda g=group, w=name: self._rename_group(g, w))
             remove = button(
                 tr("Remove"), "ibtn", tooltip=tr("Remove group (its firmware becomes ungrouped)")
@@ -196,7 +197,7 @@ class ProjectView(QScrollArea):
             column.addLayout(
                 self._group_row(name, remove, label(tr(f"{count} firmware"), tone="3"))
             )
-        new = QLineEdit()
+        new = limit_name(QLineEdit())
         new.setPlaceholderText(tr("new group, e.g. Main board"))
         add = button(tr("Add"), "ibtn")
         add.clicked.connect(lambda: self._add_group(new))

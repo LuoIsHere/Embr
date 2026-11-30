@@ -504,6 +504,7 @@ TEXT: dict[str, str] = {
         "在独立固件中唯一；重名时自动加数字后缀。烧录记录保留当时的名称。"
     ),
     "Rename": "重命名",
+    "A name cannot contain {0}": "名称不能包含 {0}",
     "Delete firmware": "删除固件",
     "Delete <b>{0}</b>?": "删除 <b>{0}</b>？",
     "Delete": "删除",

@@ -29,7 +29,7 @@ from embr.core.firmware.import_pio import PioBuild, PioBuildError, built_envs_be
 from embr.i18n import tr
 from embr.ui.adapters.jobs import MainThreadDispatcher
 from embr.ui.dialogs.base import Dialog, Placement, PlacementFields
-from embr.ui.widgets import browse_row, button, label
+from embr.ui.widgets import browse_row, button, label, limit_name
 
 # ---- IDF import, archive, merge, erase, read flash, board records ---------------------
 
@@ -72,7 +72,7 @@ def import_idf(
     below: list[Path] = []
     existing: list[str] = []
     chosen: list[str] = []
-    name = QLineEdit()
+    name = limit_name(QLineEdit())
     dialog.field(tr("Name"), name)
     placement = PlacementFields(dialog, library, project_id, device)
     dialog.text(

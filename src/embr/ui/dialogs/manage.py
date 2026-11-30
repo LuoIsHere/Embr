@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 from embr.app.library import Library
 from embr.i18n import N_, tr
 from embr.ui.dialogs.base import Dialog, Placement, PlacementFields
+from embr.ui.widgets import limit_name
 
 ARCHIVE_KEPT = N_(
     "Archived files are kept (use Clean archive to remove the ones no firmware refers to); "
@@ -21,7 +22,7 @@ def new_firmware(
     parent: QWidget, library: Library, project_id: str | None, device: str
 ) -> tuple[str, Placement] | None:
     dialog = Dialog(parent, tr("New firmware"), tr("Create"), danger=False)
-    name = QLineEdit()
+    name = limit_name(QLineEdit())
     name.setPlaceholderText(tr("e.g. S3-main-v1.3 (default: the first file added)"))
     dialog.field(tr("Name"), name)
     placement = PlacementFields(dialog, library, project_id, device)
@@ -39,7 +40,7 @@ def new_firmware(
 
 def new_project(parent: QWidget) -> tuple[str, str] | None:
     dialog = Dialog(parent, tr("New project"), tr("Create"), danger=False)
-    name = QLineEdit()
+    name = limit_name(QLineEdit())
     name.setPlaceholderText(tr("e.g. 500_roller_hmi"))
     notes = QLineEdit()
     notes.setPlaceholderText(tr("hardware revision, purpose…"))

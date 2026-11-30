@@ -16,6 +16,7 @@ from embr.core.firmware.files import FileState, archive_ref, archived_sha, entry
 from embr.core.firmware.model import Entry, Firmware, Source
 from embr.core.firmware.store import default_name_archived
 from embr.core.storage.ids import new_id
+from embr.core.storage.names import check_name, clean_name
 
 
 @dataclasses.dataclass(frozen=True)
@@ -81,7 +82,8 @@ class Archiver:
         now = self._clock()
         archived = [self._archived_copy(e, resolved.name) for e in entries]
         created = self._ctx.firmware.create(
-            name.strip() or default_name_archived(resolved.name, now.date()),
+            check_name(name.strip())
+            or clean_name(default_name_archived(resolved.name, now.date())),
             source=Source.ARCHIVED,
             project_id=resolved.project_id,
             device=resolved.device,

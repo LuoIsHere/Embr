@@ -38,6 +38,7 @@ from embr.core.firmware.store import default_name_archived
 from embr.core.firmware.tracking import digest
 from embr.core.storage.database import write_transaction
 from embr.core.storage.ids import new_id
+from embr.core.storage.names import check_name, clean_name
 from embr.core.vcs import GitState
 from embr.core.versions import Origin, Version, VersionDraft, VersionEntry, VersionParams
 from embr.i18n import N_
@@ -369,7 +370,8 @@ class BuildVersions:
         shown = self.as_firmware(version)
         source = self._ctx.firmware.get(version.firmware_id)
         created = self._ctx.firmware.create(
-            name.strip() or default_name_archived(source.name, self._clock().date()),
+            check_name(name.strip())
+            or clean_name(default_name_archived(source.name, self._clock().date())),
             source=Source.ARCHIVED,
             project_id=source.project_id,
             device=source.device,

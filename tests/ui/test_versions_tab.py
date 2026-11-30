@@ -366,7 +366,9 @@ def test_save_as_firmware_starts_from_the_version_name(
     version = _backup(window, firmware_id)
     asked: list[str] = []
 
-    def ask_text(_parent: object, _title: str, _caption: str, value: str, *_rest: Any) -> str:
+    def ask_text(
+        _parent: object, _title: str, _caption: str, value: str, *_rest: Any, **_kw: Any
+    ) -> str:
         asked.append(value)
         return "kept build"
 

@@ -11,6 +11,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QResizeEvent,
+    QValidator,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLayout,
+    QLineEdit,
     QMenu,
     QPushButton,
     QSizePolicy,
@@ -30,7 +32,45 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from embr.core.storage.names import FORBIDDEN, clean_name, invalid_characters
 from embr.i18n import tr
+
+
+class NameValidator(QValidator):
+    """Drops every character a project, group or firmware name cannot contain
+    (storage.names) as it is typed or pasted; the rest of a pasted text stays."""
+
+    def validate(self, text: str, pos: int) -> tuple[QValidator.State, str, int]:
+        if not invalid_characters(text):
+            return QValidator.State.Acceptable, text, pos
+        kept = "".join(c for c in text if not invalid_characters(c))
+        pos -= len(_bad_in(text[:pos]))
+        return QValidator.State.Acceptable, kept, max(pos, 0)
+
+
+def _bad_in(text: str) -> str:
+    """Every character of `text` a name cannot contain, repeats included."""
+    return "".join(c for c in text if invalid_characters(c))
+
+
+def name_rule() -> str:
+    """The hover text of a name field: which characters a name cannot contain."""
+    shown = " ".join(FORBIDDEN)
+    return tr(f"A name cannot contain {shown}")
+
+
+def limit_name(edit: QLineEdit, *, clean: bool = False) -> QLineEdit:
+    """`edit` takes a project, group or firmware name: characters a name cannot contain
+    are dropped as they are typed or pasted, and its hover text (after any it has) says
+    which. clean=True also replaces them in the text already there with "_" (a dialog's
+    proposed name, which may come from an older name); a field showing a stored name
+    leaves it as it is until it is edited."""
+    edit.setValidator(NameValidator(edit))
+    tip = edit.toolTip()
+    edit.setToolTip(f"{tip}\n{name_rule()}" if tip else name_rule())
+    if clean:
+        edit.setText(clean_name(edit.text()))
+    return edit
 
 
 def restyle(widget: QWidget) -> None:

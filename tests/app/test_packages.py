@@ -1092,3 +1092,26 @@ def test_a_reordered_project_keeps_its_group_order(rig: Rig, other: Rig, tmp_pat
     result = _import(other, destination, Placement(None))
     (new_project,) = result.project_ids
     assert other.context.projects.get(new_project).devices == ["c", "a", "b"]
+
+
+def test_names_a_package_brings_are_cleaned(rig: Rig, other: Rig, tmp_path: Path) -> None:
+    """A package from an Embr that did not limit names: the characters a name cannot
+    contain become "_", in the project, its groups and the firmware alike, so each firmware
+    still lands in its group."""
+    project = rig.context.projects.create("Line 1/2")
+    stored = rig.context.projects.get(project.id)
+    stored.devices = ["board:A", "spare"]
+    rig.context.projects.save(stored)
+    firmware = rig.context.projects.create_firmware(
+        rig.context.firmware, project.id, "fw*new", device="board:A"
+    )
+    destination = tmp_path / "older.embr"
+    rig.packager.export_project(project.id, destination)
+
+    result = _import(other, destination, Placement(None))
+    (new_project,) = result.project_ids
+    arrived = other.context.projects.get(new_project)
+    assert (arrived.name, arrived.devices) == ("Line 1_2", ["board_A", "spare"])
+    (imported,) = _get(other, result.firmware_ids)
+    assert (imported.name, imported.device) == ("fw_new", "board_A")
+    assert firmware.name == "fw*new"  # the source is not touched
