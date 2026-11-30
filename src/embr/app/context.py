@@ -32,25 +32,30 @@ class AppContext:
     time changed."""
 
     def close(self) -> None:
-        """Save the settings and close the database (closed also when saving fails)."""
+        """Save the settings (unless opened read-only) and close the database (closed also
+        when saving fails)."""
         try:
-            self.settings.save()
+            if not self.settings.read_only:
+                self.settings.save()
         finally:
             self.database.close()
 
 
-def open_context(paths: AppPaths) -> AppContext:
+def open_context(paths: AppPaths, *, cli: bool = False) -> AppContext:
     """Open the data under `paths` (storage.paths.prepare() has run): the database is
-    migrated (storage.database.NewerSchemaError propagates), settings.ini is read."""
-    database = open_database(paths.database, paths.backup)
+    migrated (storage.database.NewerSchemaError propagates), settings.ini is read.
+    cli=True, for the command line running beside the GUI: the database is not migrated
+    (storage.database.SchemaMismatchError when its version differs), settings.ini is
+    read-only, and the daily log files are YYYY-MM-DD.cli.log."""
+    database = open_database(paths.database, paths.backup, migrate=not cli)
     return AppContext(
         paths=paths,
         projects=ProjectStore(paths.projects, paths.backup),
         firmware=FirmwareStore(paths.firmwares, paths.backup),
         database=database,
         history=History(database),
-        logs=LogBook(paths.logs),
-        settings=Settings(paths.settings, paths.backup),
+        logs=LogBook(paths.logs, suffix="cli" if cli else ""),
+        settings=Settings(paths.settings, paths.backup, read_only=cli),
         archive=Archive(paths.archive, database),
         versions=VersionStore(database),
     )

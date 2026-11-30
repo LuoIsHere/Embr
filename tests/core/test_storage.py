@@ -24,6 +24,7 @@ from embr.core.storage.atomic import write_whole
 from embr.core.storage.database import (
     DB_SCHEMA_VERSION,
     NewerSchemaError,
+    SchemaMismatchError,
     open_database,
     schema_version,
 )
@@ -34,11 +35,12 @@ from embr.core.storage.paths import (
     DIR_LOCK,
     AppPaths,
     clear_temp,
+    cli_temp,
     is_writable,
     port_lock_path,
     prepare,
 )
-from embr.core.storage.settings import Settings
+from embr.core.storage.settings import ReadOnlySettingsError, Settings
 
 CROCKFORD_ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 
@@ -576,3 +578,66 @@ def test_removing_last_key_drops_section(tmp_path: Path) -> None:
     reloaded = Settings(path, tmp_path / "backup")
     assert reloaded.keys("window") == []
     assert reloaded.keys("baud") == ["10c4:ea60"]
+
+
+# --- the command line beside the GUI -----------------------------------------------------
+
+
+@pytest.mark.parametrize("offset", [-1, 1], ids=["older", "newer"])
+def test_open_database_without_migrating_refuses_another_version(
+    tmp_path: Path, offset: int
+) -> None:
+    path, backup = tmp_path / "embr.sqlite", tmp_path / "backup"
+    original = _make_db(path, DB_SCHEMA_VERSION + offset)
+    stamp = path.stat().st_mtime_ns
+    with pytest.raises(SchemaMismatchError) as raised:
+        open_database(path, backup, migrate=False)
+    assert (raised.value.found, raised.value.expected) == (
+        DB_SCHEMA_VERSION + offset,
+        DB_SCHEMA_VERSION,
+    )
+    assert path.read_bytes() == original
+    assert path.stat().st_mtime_ns == stamp
+    assert _backup_files(backup) == []
+
+
+def test_open_database_without_migrating_opens_the_current_or_a_new_file(tmp_path: Path) -> None:
+    path = tmp_path / "embr.sqlite"
+    open_database(path, tmp_path / "backup", migrate=False).close()  # created from nothing
+    connection = open_database(path, tmp_path / "backup", migrate=False)
+    try:
+        assert schema_version(connection) == DB_SCHEMA_VERSION
+    finally:
+        connection.close()
+
+
+def test_read_only_settings_never_write(tmp_path: Path) -> None:
+    path, backup = tmp_path / "settings.ini", tmp_path / "backup"
+    path.write_text("not [valid", encoding="utf-8")
+    settings = Settings(path, backup, read_only=True)
+    assert settings.keys("window") == []  # read as empty, as usual
+    assert _backup_files(backup) == []  # but not backed up: nothing is written
+    settings.set("window", "width", "800")
+    with pytest.raises(ReadOnlySettingsError):
+        settings.save()
+    assert path.read_text(encoding="utf-8") == "not [valid"
+
+
+def test_cli_temp_is_kept_by_clear_temp_while_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", "before")
+    monkeypatch.setenv("TMP", "tmp-before")
+    monkeypatch.delenv("TEMP", raising=False)
+    paths = AppPaths(tmp_path)
+    with cli_temp(paths) as folder:
+        assert folder == paths.temp / f"cli-{os.getpid()}"
+        assert (tempfile.tempdir, os.environ["TMP"], os.environ["TEMP"]) == (str(folder),) * 3
+        handle, job = tempfile.mkstemp(suffix=".json")  # as runner.start() makes job files
+        os.close(handle)
+        assert Path(job).parent == folder
+        clear_temp(paths)  # a GUI starting now
+        assert Path(job).is_file()
+    assert not folder.exists()
+    assert (tempfile.tempdir, os.environ["TMP"]) == ("before", "tmp-before")
+    assert "TEMP" not in os.environ

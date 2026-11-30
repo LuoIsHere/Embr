@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -156,6 +157,42 @@ def prepare(paths: AppPaths) -> None:
     for folder in folders(paths):
         folder.mkdir(parents=True, exist_ok=True)
     tempfile.tempdir = str(paths.temp)
+
+
+_TEMP_VARIABLES = ("TMP", "TEMP")
+
+
+@contextlib.contextmanager
+def cli_temp(paths: AppPaths) -> Generator[Path]:
+    """The command line's own temp/cli-<pid>/ for the duration of the block, locked through
+    its DIR_LOCK file so that a GUI starting meanwhile (clear_temp) leaves it alone. TMP,
+    TEMP and tempfile.tempdir point at it inside the block, so job files and the worker's
+    temporary files land there too; afterwards the lock is released, the folder deleted
+    and the previous values restored. A folder left by a crash is removed by the next
+    clear_temp(), its lock being free by then."""
+    # lock.py imports msvcrt at the top; importing it here keeps this module portable
+    from embr.core.storage.lock import FileLock
+
+    folder = paths.temp / f"cli-{os.getpid()}"
+    lock = FileLock(folder / DIR_LOCK)  # acquire() creates the folder (again) if needed
+    if not lock.acquire():
+        raise RuntimeError(f"{folder} is in use")
+    saved_env = {name: os.environ.get(name) for name in _TEMP_VARIABLES}
+    saved_tempdir = tempfile.tempdir
+    for name in _TEMP_VARIABLES:
+        os.environ[name] = str(folder)
+    tempfile.tempdir = str(folder)
+    try:
+        yield folder
+    finally:
+        tempfile.tempdir = saved_tempdir
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        lock.release()
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def clear_temp(paths: AppPaths) -> None:

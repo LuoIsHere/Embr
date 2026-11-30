@@ -18,16 +18,29 @@ class NewerSchemaError(Exception):
     """Data written by a newer Embr; it is opened read-only or not at all, never changed."""
 
 
+class SchemaMismatchError(Exception):
+    """open_database(migrate=False) found a database of another schema version: older (the
+    GUI of this Embr upgrades it) or newer (written by a newer Embr). Nothing was changed."""
+
+    def __init__(self, path: Path, found: int, expected: int) -> None:
+        super().__init__(f"{path} has schema version {found}, this Embr uses {expected}")
+        self.found = found
+        self.expected = expected
+
+
 class DamagedDatabaseError(Exception):
     """The database file is not a readable SQLite database, or fails its integrity check. The file
     is left untouched."""
 
 
-def open_database(path: Path, backup_root: Path) -> sqlite3.Connection:
+def open_database(path: Path, backup_root: Path, *, migrate: bool = True) -> sqlite3.Connection:
     """Open (creating if missing) and migrate step by step to DB_SCHEMA_VERSION.
     Before migrating an existing database, copy it to backup_root/<timestamp>/.
     Raises NewerSchemaError if user_version > DB_SCHEMA_VERSION, DamagedDatabaseError if
-    an existing file is damaged (the file is left untouched in both cases)."""
+    an existing file is damaged (the file is left untouched in both cases).
+    migrate=False (the command line, which may run while the GUI has the file open): an
+    existing database of any other version raises SchemaMismatchError instead, untouched
+    and not backed up; a missing or empty one is still created."""
     existing = path.is_file() and path.stat().st_size > 0
     version = 0
     if existing:
@@ -42,6 +55,8 @@ def open_database(path: Path, backup_root: Path) -> sqlite3.Connection:
             probe.close()
         if result is None or result[0] != "ok":
             raise DamagedDatabaseError(f"{path}: {result[0] if result else 'check failed'}")
+    if existing and not migrate and version != DB_SCHEMA_VERSION:
+        raise SchemaMismatchError(path, version, DB_SCHEMA_VERSION)
     if version > DB_SCHEMA_VERSION:
         raise NewerSchemaError(
             f"{path} has schema version {version}, newer than {DB_SCHEMA_VERSION}"

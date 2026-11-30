@@ -127,10 +127,15 @@ class Tracker:
         cache: FileCache | None = None,
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
         pio: PioConfigs | None = None,
+        persist: bool = True,
     ) -> None:
         """`pio` gives PIO firmware their configured target; None creates one without an
-        on_ready callback."""
+        on_ready callback. persist=False (the command line): a resolution check() accepts
+        stays in this process and the firmware file is not written, because the GUI keeps
+        its own copy and would overwrite it, or be overwritten; confirm() and
+        set_build_dir(), which exist to change the file, raise RuntimeError."""
         self._ctx = context
+        self._persist = persist
         self._pio = pio or PioConfigs()
         self._cache = cache or context.files
         self._clock = clock
@@ -185,7 +190,8 @@ class Tracker:
                 resolution.state == ResolveState.OK and firmware.last_resolved is None
             ):
                 accept(firmware, resolution)
-                self._ctx.firmware.save(firmware)
+                if self._persist:
+                    self._ctx.firmware.save(firmware)
                 if resolution.state == ResolveState.UPDATED:
                     self._updated[firmware_id] = now
                 print_ = fingerprint(inputs)  # the TOML is not an input; files unchanged
@@ -280,6 +286,7 @@ class Tracker:
         """Accept a NEEDS_CONFIRMATION status (tracking.accept() for tracking firmware,
         files.confirm_entry() for fixed ones), save and check again. ValueError when the
         current state is not NEEDS_CONFIRMATION."""
+        self._writable()
         status = self.check(firmware_id)
         if status.state != ResolveState.NEEDS_CONFIRMATION:
             raise ValueError(f"nothing to confirm ({status.state})")
@@ -299,6 +306,7 @@ class Tracker:
         check. PIO firmware take an env build folder (`<project>/.pio/build/<env>`) and store
         its project root and env; import_pio.EnvDirError (a ValueError) for anything else.
         ValueError for fixed firmware."""
+        self._writable()
         firmware = self._ctx.firmware.get(firmware_id)
         if firmware.build_ref is None:
             raise ValueError(f"{firmware.name} does not follow a build")
@@ -310,6 +318,10 @@ class Tracker:
         self._ctx.firmware.save(firmware)
         self.invalidate(firmware_id)
         return self.check(firmware_id)
+
+    def _writable(self) -> None:
+        if not self._persist:
+            raise RuntimeError("this tracker does not write firmware files")
 
     def verify_for_flash(self, firmware_id: str, shown_digest: str | None) -> Firmware:
         """Check right before a flash. BUILDING, or a digest different from `shown_digest`

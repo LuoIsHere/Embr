@@ -354,3 +354,31 @@ def test_files_updated_is_none_without_outside_files(context: AppContext, tmp_pa
 
     assert rig.tracker.check(archived.id).files_updated is None
     assert rig.tracker.check(empty.id).files_updated is None
+
+
+def test_a_tracker_that_does_not_persist_leaves_the_firmware_file(
+    context: AppContext, tmp_path: Path
+) -> None:
+    rig = _rig(context, tmp_path)
+    first = rig.tracker.check(rig.firmware_id)
+    toml = context.paths.firmwares / f"{rig.firmware_id}.toml"
+    before = toml.read_bytes()
+    cli = Tracker(context, cache=FileCache(), clock=rig.clock, persist=False)
+
+    flip_last_byte(rig.app)
+    rig.clock.advance(10)
+    status = cli.check(rig.firmware_id)
+
+    assert status.state is ResolveState.UPDATED
+    assert status.digest != first.digest
+    assert toml.read_bytes() == before  # accepted in this process only
+    flashed = cli.verify_for_flash(rig.firmware_id, None)
+    assert digest(flashed) == status.digest  # the new build is what gets flashed
+    with pytest.raises(RuntimeError):
+        cli.confirm(rig.firmware_id)
+    with pytest.raises(RuntimeError):
+        cli.set_build_dir(rig.firmware_id, rig.build)
+    assert toml.read_bytes() == before
+    # the GUI's own tracker still accepts and saves the same build, as without the CLI
+    assert rig.tracker.check(rig.firmware_id).state is ResolveState.UPDATED
+    assert toml.read_bytes() != before

@@ -13,22 +13,30 @@ from embr.core.storage.atomic import write_whole
 from embr.core.storage.documents import backup_folder
 
 
+class ReadOnlySettingsError(RuntimeError):
+    """save() on settings opened read-only."""
+
+
 class Settings:
     """settings.ini held in memory. Keys keep their case, values are stored as written (no
     interpolation, so "%" is safe). Changes reach the disk only on save()."""
 
-    def __init__(self, path: Path, backup_root: Path) -> None:
+    def __init__(self, path: Path, backup_root: Path, *, read_only: bool = False) -> None:
         """Read `path` if it exists; a missing file means no settings. A file that is not
         valid INI is copied to backup_root/<timestamp>/ and Embr starts with no settings
-        (the next save() replaces it)."""
+        (the next save() replaces it). read_only (the command line, while the GUI may hold
+        and later save the whole file): nothing is ever written, not even that backup, and
+        save() raises ReadOnlySettingsError so an unintended save shows up at once."""
         self.path = path
+        self.read_only = read_only
         self._parser = _new_parser()
         if not path.is_file():
             return
         try:
             self._parser.read_string(path.read_text(encoding="utf-8"), source=str(path))
         except (configparser.Error, UnicodeDecodeError):
-            shutil.copy2(path, backup_folder(backup_root) / path.name)
+            if not read_only:
+                shutil.copy2(path, backup_folder(backup_root) / path.name)
             self._parser = _new_parser()
 
     def get(self, section: str, key: str) -> str | None:
@@ -54,7 +62,10 @@ class Settings:
         return self._parser.options(section) if self._parser.has_section(section) else []
 
     def save(self) -> None:
-        """Write the file atomically (temporary file in the same folder, then replace)."""
+        """Write the file atomically (temporary file in the same folder, then replace).
+        ReadOnlySettingsError when opened read_only."""
+        if self.read_only:
+            raise ReadOnlySettingsError(f"{self.path} is open read-only")
         text = io.StringIO()
         self._parser.write(text)
         write_whole(self.path, text.getvalue().encode("utf-8"))

@@ -13,6 +13,7 @@ happens there, so the sqlite connection is only used from one thread.
 import contextlib
 import datetime
 import hashlib
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -325,7 +326,9 @@ class Operations:
         BusyError while a job runs."""
         self._ensure_idle()
         record_id = new_id()
-        temp_file = self._ctx.paths.temp / f"read-{record_id}.bin"
+        # temp/ in the GUI (paths.prepare), temp/cli-<pid>/ on the command line
+        # (paths.cli_temp): either way clear_temp() leaves it alone while the job runs
+        temp_file = Path(tempfile.gettempdir()) / f"read-{record_id}.bin"
         plan = build_read_plan(
             port.device, port.connection, str(temp_file), address=address, size=size, baud=baud
         )
