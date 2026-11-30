@@ -61,6 +61,10 @@ class AppPaths:
         return self.root / "settings.ini"
 
 
+DIR_LOCK = ".lock"
+"""Name of the lock file a process keeps locked inside a temp/ folder it uses (for example
+temp/cli-<pid>/), so clear_temp() leaves that folder alone."""
+
 _UNSAFE = re.compile(r"[^a-z0-9._-]")
 
 
@@ -155,15 +159,32 @@ def prepare(paths: AppPaths) -> None:
 
 
 def clear_temp(paths: AppPaths) -> None:
-    """Delete everything in temp/ except the instance lock file. Never touches data/ or
-    logs/."""
+    """Delete everything in temp/ except what another process still uses: the instance lock
+    file, a folder whose DIR_LOCK file is locked (a running command line's temp/cli-<pid>/),
+    and a locked port lock file in temp/ports/ (a job on that port). Everything else goes,
+    unlocked leftovers of ended processes included. Never touches data/ or logs/."""
+    # lock.py imports msvcrt at the top; importing it here keeps this module portable
+    from embr.core.storage.lock import is_locked
+
     if not paths.temp.is_dir():
         return
     for child in paths.temp.iterdir():
         if child == paths.lock_file:
             continue
-        if child.is_dir() and not child.is_symlink():
-            shutil.rmtree(child, ignore_errors=True)
+        if child == paths.ports and child.is_dir() and not child.is_symlink():
+            for port_lock in child.iterdir():
+                if not is_locked(port_lock):
+                    _remove(port_lock)
+        elif child.is_dir() and not child.is_symlink():
+            if not is_locked(child / DIR_LOCK):
+                shutil.rmtree(child, ignore_errors=True)
         else:
-            with contextlib.suppress(OSError):
-                child.unlink()
+            _remove(child)
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        with contextlib.suppress(OSError):
+            path.unlink()

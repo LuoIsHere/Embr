@@ -29,8 +29,9 @@ from embr.core.storage.database import (
 )
 from embr.core.storage.documents import Document, damage_reason, load_document, save_document
 from embr.core.storage.ids import is_id, new_id, unique_name
-from embr.core.storage.lock import FileLock
+from embr.core.storage.lock import FileLock, is_locked
 from embr.core.storage.paths import (
+    DIR_LOCK,
     AppPaths,
     clear_temp,
     is_writable,
@@ -88,6 +89,44 @@ def test_clear_temp_keeps_lock_data_and_logs(tmp_path: Path) -> None:
     assert sorted(paths.temp.iterdir()) == [paths.lock_file]
     assert (paths.data / "keep.toml").read_text() == "a = 1"
     assert (paths.logs / "keep.log").read_text() == "log"
+
+
+def test_clear_temp_keeps_what_another_process_has_locked(tmp_path: Path) -> None:
+    paths = AppPaths(tmp_path)
+    running, ended, plain = (paths.temp / n for n in ("cli-100", "cli-200", "nested"))
+    for folder in (running, ended, plain):
+        folder.mkdir(parents=True)
+    (running / "job.json").write_text("{}")
+    (ended / DIR_LOCK).write_bytes(b"")
+    (ended / "job.json").write_text("{}")
+    (plain / "deep.txt").write_text("x")
+    busy, free = port_lock_path(paths, "COM7"), port_lock_path(paths, "COM250")
+    free.parent.mkdir(parents=True)
+    free.write_bytes(b"")
+    # FileLock refuses a second holder in the same process too, so these stand in for
+    # a running command line and a job on COM7
+    with FileLock(running / DIR_LOCK) as held_dir, FileLock(busy) as held_port:
+        assert held_dir and held_port
+        clear_temp(paths)
+        assert sorted(running.iterdir()) == [running / DIR_LOCK, running / "job.json"]
+        assert sorted(paths.ports.iterdir()) == [busy]
+        assert not ended.exists()
+        assert not plain.exists()
+    # released: the next start clears them
+    clear_temp(paths)
+    assert not running.exists()
+    assert list(paths.ports.iterdir()) == []
+
+
+def test_is_locked(tmp_path: Path) -> None:
+    path = tmp_path / "port-com7.lock"
+    assert not is_locked(path)
+    assert not path.exists()  # trying a missing file does not create it
+    path.write_bytes(b"")
+    assert not is_locked(path)
+    with FileLock(path):
+        assert is_locked(path)
+    assert not is_locked(path)
 
 
 # --- lock --------------------------------------------------------------------------------

@@ -58,3 +58,16 @@ class FileLock:
         tb: TracebackType | None,
     ) -> None:
         self.release()
+
+
+def is_locked(path: Path) -> bool:
+    """True when another holder (any process, or another FileLock in this one) has the lock
+    on the existing file `path`. Tried without waiting and released at once; a missing file
+    is not locked and is not created."""
+    if not path.is_file():
+        return False
+    probe = FileLock(path)
+    if not probe.acquire():
+        return True
+    probe.release()
+    return False
