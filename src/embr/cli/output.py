@@ -1,0 +1,99 @@
+"""What the command line prints. Text for people by default; with --json one object on
+stdout, {"status", "data", "error"}, whose status matches the exit code. Progress goes to
+stderr (text lines, or with --json the worker's events as they come). The wording is
+English; names and notes the user wrote are printed as they are."""
+
+import argparse
+import json
+import sys
+import unicodedata
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path, PurePath
+from typing import Any, TextIO
+
+AddCommand = Callable[[str, str], argparse.ArgumentParser]
+"""Adds a command (name, one-line help) and returns its parser; each command module's add()
+takes one."""
+
+EXIT_CODES = {"ok": 0, "failed": 1, "usage": 2, "refused": 3, "cancelled": 4}
+"""status -> exit code."""
+
+
+class CliError(Exception):
+    """A command that did not do what was asked. `code` is the stable error.code, `status`
+    one of EXIT_CODES (it gives the exit code), `extra` more fields of the error object."""
+
+    def __init__(self, code: str, message: str, *, status: str = "failed", **extra: Any) -> None:
+        super().__init__(message)
+        assert status in EXIT_CODES and status != "ok"
+        self.code = code
+        self.message = message
+        self.status = status
+        self.extra = extra
+
+
+def posix(path: str | PurePath) -> str:
+    """A path as printed: forward slashes on every system."""
+    return Path(path).as_posix() if str(path) else ""
+
+
+def display_width(text: str) -> int:
+    """Columns `text` takes in a terminal: wide East Asian characters count two."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def table(headers: Sequence[str], rows: Sequence[Sequence[str | None]]) -> str:
+    """A plain aligned table: the header, a line of dashes, the rows; two spaces between
+    columns, "-" for an empty cell, nothing cut short, no trailing spaces."""
+    cells = [list(headers)] + [[c if c else "-" for c in row] for row in rows]
+    widths = [max(display_width(row[i]) for row in cells) for i in range(len(headers))]
+    cells.insert(1, ["-" * w for w in widths])
+    lines: list[str] = []
+    for row in cells:
+        padded = [c + " " * (w - display_width(c)) for c, w in zip(row, widths, strict=True)]
+        lines.append("  ".join(padded).rstrip())
+    return "\n".join(lines)
+
+
+def fields(pairs: Sequence[tuple[str, str]]) -> str:
+    """Label and value lines, the values lined up after the longest label."""
+    width = max((len(label) for label, _ in pairs), default=0)
+    return "\n".join(f"{label.ljust(width)}  {value}".rstrip() for label, value in pairs)
+
+
+class Output:
+    def __init__(self, as_json: bool, out: TextIO | None = None, err: TextIO | None = None) -> None:
+        self.as_json = as_json
+        self._out = out or sys.stdout
+        self._err = err or sys.stderr
+
+    def result(self, data: Mapping[str, Any], text: str) -> int:
+        """The command succeeded: `data` with --json, else `text` (nothing when empty)."""
+        if self.as_json:
+            self._json({"status": "ok", "data": dict(data), "error": None})
+        elif text:
+            print(text, file=self._out, flush=True)
+        return EXIT_CODES["ok"]
+
+    def error(self, error: CliError) -> int:
+        """The command ended without doing what was asked: the error object with --json,
+        else "error: <message>" on stderr (stdout stays empty)."""
+        if self.as_json:
+            body = {"code": error.code, "message": error.message, **error.extra}
+            self._json({"status": error.status, "data": None, "error": body})
+        else:
+            print(f"error: {error.message}", file=self._err, flush=True)
+        return EXIT_CODES[error.status]
+
+    def progress(self, line: str) -> None:
+        """One progress line on stderr (text mode only)."""
+        if not self.as_json:
+            print(line, file=self._err, flush=True)
+
+    def event(self, encoded: str) -> None:
+        """One worker event, as encoded by the worker protocol, on stderr (--json only)."""
+        if self.as_json:
+            print(encoded, file=self._err, flush=True)
+
+    def _json(self, value: Mapping[str, Any]) -> None:
+        print(json.dumps(value, ensure_ascii=False), file=self._out, flush=True)

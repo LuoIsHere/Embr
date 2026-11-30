@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 embr = "embr.main:main"
+embr-cli = "embr.cli:main"
 
 [dependency-groups]
 dev = [
