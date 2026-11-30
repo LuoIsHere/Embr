@@ -181,15 +181,20 @@ class Operations:
         start_job: StartJob | None = None,
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
         tracker: Tracker | None = None,
+        origin: str = "gui",
     ) -> None:
         """`start_job` defaults to core.flasher.runner.start; tests pass a fake. `tracker`
-        is shared with the Library and the UI; None creates one."""
+        is shared with the Library and the UI; None creates one. `origin` ("gui" or "cli")
+        is written to every record; with "cli" a job never remembers the baud, because the
+        command line must not save settings.ini (the GUI saves the whole file and would
+        overwrite it, or be overwritten)."""
         self._ctx = context
         self._tracker = tracker or Tracker(context)
         self._memory = identify_memory
         self._dispatch = dispatch
         self._start_job: StartJob = start_job or runner.start
         self._clock = clock
+        self._origin = origin
         self._job: _Job | None = None
 
     @property
@@ -446,7 +451,7 @@ class Operations:
                 record_id = record.id if record is not None else None
                 dump_id = kept.dump.id if kept.dump is not None else None
                 baud = (plan.baud or None) if isinstance(plan, ReadPlan) else None
-            if result == RecordResult.OK and baud is not None:
+            if result == RecordResult.OK and baud is not None and self._origin != "cli":
                 attempt("settings", lambda: self._remember_baud(job.port, baud))
             attempt("log", job.segment.close)
             if job.kind != JobKind.IDENTIFY and job.info is not None and job.info.mac:
@@ -663,6 +668,7 @@ class Operations:
             esptool_version=esptool.__version__,
             command=command_line(plan),
             log_file=job.segment.file_name,
+            origin=self._origin,
             version_id=version_id,
         )
 

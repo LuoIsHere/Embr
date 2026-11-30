@@ -28,6 +28,8 @@ RESULT_TAGS = {
     RecordResult.FAILED: "bad",
     RecordResult.CANCELLED: "bad",
 }
+CLI_TAG = "CLI"
+"""Tag of a record the command line wrote (origin "cli"); the same in every language."""
 PAGE = 50
 """Records shown at first, and added by each click on the button below them."""
 
@@ -42,7 +44,10 @@ class RecordsTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         hint = label(
-            tr("Click a record to show its section of that day's log (logs/YYYY-MM-DD.log)."),
+            tr(
+                "Click a record to show its section of that day's log (logs/YYYY-MM-DD.log; "
+                "CLI records: YYYY-MM-DD.cli.log)."
+            ),
             tone="3",
         )
         small(hint)
@@ -129,6 +134,8 @@ class RecordsTab(QWidget):
         middle.addWidget(label(port))
         middle.addWidget(label(_summary(record), tone="3"))
         grid.addLayout(middle, 1)
+        if record.origin == "cli":
+            grid.addWidget(tag(CLI_TAG, "gray"))
         grid.addWidget(tag(record.result.value, RESULT_TAGS[record.result]))
         return row
 

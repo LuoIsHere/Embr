@@ -676,8 +676,8 @@ TEXT: dict[str, str] = {
     "Settings path: {0}": "设置中的路径：{0}",
     "auto-detected: {0}": "自动检测：{0}",
     "keep = leave the bootloader header as built": "keep = 保留 bootloader 镜像头中构建时的值",
-    "Click a record to show its section of that day's log (logs/YYYY-MM-DD.log).": (
-        "点击记录可显示当天日志中的对应段落（logs/YYYY-MM-DD.log）。"
+    "Click a record to show its section of that day's log (logs/YYYY-MM-DD.log; CLI records: YYYY-MM-DD.cli.log).": (
+        "点击记录可查看当天日志中的对应部分（logs/YYYY-MM-DD.log；CLI 记录为 YYYY-MM-DD.cli.log）。"
     ),
     "No flash records yet.": "尚无烧录记录。",
     "Show 1 earlier record": "显示更早的 1 条记录",

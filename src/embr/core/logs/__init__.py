@@ -1,4 +1,6 @@
-"""Daily log files logs/YYYY-MM-DD.log, and per-board files logs/boards/<mac>.log.
+"""Daily log files logs/YYYY-MM-DD.log (logs/YYYY-MM-DD.cli.log for the command line, so
+the GUI and the command line never append to the same file), and per-board files
+logs/boards/<mac>.log.
 
 Every operation writes one segment that starts with a header line carrying the record id
 (or, for identify, an id of its own), so a record can be traced to its log. Flash, erase
@@ -18,9 +20,10 @@ BOARDS_FOLDER = "boards"
 """Subfolder of logs/ with one file per board."""
 
 
-def log_file_name(day: datetime.date) -> str:
-    """File name for a day, e.g. "2026-10-29.log"."""
-    return f"{day.isoformat()}.log"
+def log_file_name(day: datetime.date, suffix: str = "") -> str:
+    """File name for a day, e.g. "2026-10-29.log", or "2026-10-29.cli.log" with suffix
+    "cli"."""
+    return f"{day.isoformat()}.{suffix}.log" if suffix else f"{day.isoformat()}.log"
 
 
 def header_line(
@@ -102,10 +105,14 @@ class LogBook:
         self,
         directory: Path,
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
+        *,
+        suffix: str = "",
     ) -> None:
-        """`clock` is replaceable for tests (local time)."""
+        """`clock` is replaceable for tests (local time). `suffix` goes into the daily file
+        names (see log_file_name); board files have none."""
         self.directory = directory
         self._clock = clock
+        self._suffix = suffix
 
     def open_segment(
         self,
@@ -120,7 +127,7 @@ class LogBook:
         whole segment stays in this file even if the operation runs past midnight."""
         start = self._clock()
         self.directory.mkdir(parents=True, exist_ok=True)
-        segment = LogSegment(self.directory / log_file_name(start.date()))
+        segment = LogSegment(self.directory / log_file_name(start.date(), self._suffix))
         header = header_line(
             segment_id,
             operation,

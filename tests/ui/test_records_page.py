@@ -1,12 +1,12 @@
 """The Records tab builds the newest records only; a button below them shows earlier ones,
 a page at a time, without building the shown rows again."""
 
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from embr.core.history import FlashRecord, Operation, RecordResult
 from embr.core.storage.ids import new_id
 from embr.ui.window import EmbrWindow
-from embr.ui.workspace.records import PAGE
+from embr.ui.workspace.records import CLI_TAG, PAGE
 
 
 def _add(window: EmbrWindow, firmware_id: str, count: int, start: int = 0) -> None:
@@ -81,3 +81,28 @@ def test_a_new_record_keeps_the_rows_opened_and_another_firmware_starts_again(
     window.select_firmware(other)
     window.select_firmware(firmware)
     assert len(_records(window)) == PAGE
+
+
+def test_a_record_from_the_command_line_has_a_cli_tag(window: EmbrWindow) -> None:
+    firmware = window.library.create_firmware("fw").id
+    for origin, minute in (("gui", 1), ("cli", 2)):
+        window.context.history.add(
+            FlashRecord(
+                id=new_id(),
+                operation=Operation.FLASH,
+                timestamp=f"2026-01-01T10:0{minute}:00",
+                result=RecordResult.OK,
+                firmware_id=firmware,
+                port="COM7",
+                log_file="2026-01-01.cli.log" if origin == "cli" else "2026-01-01.log",
+                origin=origin,
+            )
+        )
+    window.select_firmware(firmware)
+
+    newest, oldest = _records(window)  # newest first: the command line's record
+
+    def tags(row: QWidget) -> list[str]:
+        return [w.text() for w in row.findChildren(QLabel) if w.property("tag")]
+
+    assert (tags(newest), tags(oldest)) == ([CLI_TAG, "ok"], ["ok"])

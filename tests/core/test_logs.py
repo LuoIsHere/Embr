@@ -79,6 +79,24 @@ def test_same_day_segments_append_to_one_file(tmp_path: Path) -> None:
     assert lines[3] == "written"
 
 
+def test_a_suffix_keeps_the_command_line_in_its_own_daily_file(tmp_path: Path) -> None:
+    clock = Clock(_at(DAY, 9))
+    gui, cli = LogBook(tmp_path, clock), LogBook(tmp_path, clock, suffix="cli")
+    gui_id, cli_id = new_id(), new_id()
+    with gui.open_segment(gui_id, "flash", port="COM3") as segment:
+        segment.write("from the window")
+    with cli.open_segment(cli_id, "flash", port="COM7") as cli_segment:
+        cli_segment.write("from the command line")
+
+    assert log_file_name(DAY, "cli") == "2026-10-29.cli.log"
+    assert cli_segment.file_name == "2026-10-29.cli.log"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["2026-10-29.cli.log", "2026-10-29.log"]
+    # either book finds a segment by file name, so the Records tab opens both kinds
+    assert gui.find_segment("2026-10-29.cli.log", cli_id) == 0
+    assert cli.find_segment("2026-10-29.log", gui_id) == 0
+    assert gui.find_segment("2026-10-29.log", cli_id) is None
+
+
 def test_next_day_writes_new_file(tmp_path: Path) -> None:
     clock = Clock(_at(DAY, 18))
     book = LogBook(tmp_path, clock)

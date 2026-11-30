@@ -63,7 +63,7 @@ from embr.core.flasher.protocol import (
     encode_event,
 )
 from embr.core.history import Operation, RecordResult
-from embr.core.logs import BOARDS_FOLDER, HEADER_PREFIX
+from embr.core.logs import BOARDS_FOLDER, HEADER_PREFIX, LogBook
 from embr.core.serial import BAUD_SECTION, PortInfo
 from embr.core.storage.lock import FileLock, is_locked
 from embr.core.storage.paths import port_lock_path
@@ -155,6 +155,7 @@ class Setup:
         context: AppContext,
         worker: FakeWorker,
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
+        origin: str = "gui",
     ) -> None:
         self.context = context
         self.worker = worker
@@ -162,7 +163,7 @@ class Setup:
         self.pump = Pump()
         self.recorder = Recorder()
         self.ops = Operations(
-            context, self.memory, self.pump.dispatch, start_job=worker, clock=clock
+            context, self.memory, self.pump.dispatch, start_job=worker, clock=clock, origin=origin
         )
 
     def flash(
@@ -207,12 +208,34 @@ def test_flash_ok_writes_one_record(library: Library, context: AppContext) -> No
     ]
     assert (record.chip_detected, record.mac) == ("esp32s3", MAC)
     assert record.log_file == outcome.log_file
+    assert record.origin == "gui"
     assert context.logs.find_segment(record.log_file, record.id) is not None
     snapshot = setup.memory.snapshot
     assert snapshot is not None and snapshot.info == INFO
     saved = Settings(context.paths.settings, context.paths.backup)
     assert saved.get(BAUD_SECTION, "10c4:ea60") == "921600"
     assert not outcome.native_usb
+
+
+def test_a_cli_job_records_its_origin_and_never_saves_settings(
+    library: Library, context: AppContext
+) -> None:
+    firmware = fixed_firmware(library, HELLO)
+    cli = dataclasses.replace(context, logs=LogBook(context.paths.logs, suffix="cli"))
+    settings_before = (
+        context.paths.settings.read_bytes() if context.paths.settings.exists() else None
+    )
+    outcome = Setup(cli, FakeWorker(FLASH_OK), origin="cli").flash(firmware.id)
+
+    assert outcome.result == RecordResult.OK
+    (record,) = context.history.query()
+    assert record.origin == "cli"
+    assert record.log_file.endswith(".cli.log")
+    assert context.logs.find_segment(record.log_file, record.id) is not None
+    # an OK flash over a bridge remembers the baud in the GUI; never from the command line
+    assert context.settings.keys(BAUD_SECTION) == []
+    after = context.paths.settings.read_bytes() if context.paths.settings.exists() else None
+    assert after == settings_before
 
 
 def test_flash_on_usb_serial_jtag_does_not_remember_baud(

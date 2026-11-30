@@ -72,7 +72,8 @@ class FlashRecord:
     command: str = ""
     """Equivalent esptool command line."""
     log_file: str = ""
-    """"YYYY-MM-DD.log" of the day the operation started."""
+    """"YYYY-MM-DD.log" (or "YYYY-MM-DD.cli.log" from the command line) of the day the
+    operation started."""
     origin: str = "gui"
     """Where the operation was started: "gui" or "cli"."""
     version_id: str | None = None
