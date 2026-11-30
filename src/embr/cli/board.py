@@ -1,0 +1,254 @@
+"""`identify` and `flash`: jobs on a board, through the same Operations as the GUI (port
+lock, checks, records with origin "cli", logs/YYYY-MM-DD.cli.log). Worker events come on a
+background thread; a queue hands them to this thread, as Qt does in the GUI. Ctrl+C
+cancels the job and waits for it to end, so the port and its lock are released."""
+
+import argparse
+import queue
+import signal
+from collections.abc import Callable
+from types import FrameType
+from typing import Any
+
+from embr.app.flashplan import PlanError, plan_chip
+from embr.app.identify import IdentifyMemory
+from embr.app.operations import JobOutcome, JobProgress, Operations, PortBusyError
+from embr.cli import session
+from embr.cli.output import AddCommand, CliError, Output, fields
+from embr.cli.select import add_flash_options, firmware_path, flash_target, port_of
+from embr.core.flasher.checks import CheckLevel
+from embr.core.flasher.protocol import (
+    CheckEvent,
+    Event,
+    InfoEvent,
+    LogEvent,
+    LogLevel,
+    encode_event,
+)
+from embr.core.history import RecordResult
+from embr.core.serial import PortInfo, default_baud
+
+PUMP_WAIT_S = 0.2
+"""Longest wait for a worker event; Ctrl+C is noticed between waits."""
+
+
+def add(command: AddCommand) -> None:
+    identify = command("identify", "connect to the board and read its chip, MAC and flash size")
+    identify.add_argument("--port", required=True, metavar="PORT", help="serial port, e.g. COM7")
+    identify.set_defaults(run=run_identify)
+    flash = command("flash", "flash the current build of a firmware, or a stored version")
+    add_flash_options(flash)
+    flash.set_defaults(run=run_flash)
+
+
+class Job:
+    """Runs one job of `ops` and waits for it here; collects what the output needs."""
+
+    def __init__(self, out: Output) -> None:
+        self._out = out
+        self._calls: queue.Queue[Callable[[], None]] = queue.Queue()
+        self.info: InfoEvent | None = None
+        self.refusals: list[dict[str, str]] = []
+        self.outcome: JobOutcome | None = None
+        self._shown_percent = -10
+
+    def dispatch(self, call: Callable[[], None]) -> None:
+        """Operations' Dispatch: called on the worker's thread."""
+        self._calls.put(call)
+
+    # Listener
+    def on_event(self, event: Event) -> None:
+        self._out.event(encode_event(event))
+        if isinstance(event, InfoEvent):
+            self.info = event
+        elif isinstance(event, CheckEvent):
+            if event.level == CheckLevel.REFUSE:
+                self.refusals.append({"name": event.name, "message": event.message})
+            self._out.progress(f"[check] {event.level.value}: {event.message}")
+        elif isinstance(event, LogEvent) and event.level in (LogLevel.WARNING, LogLevel.ERROR):
+            self._out.progress(f"[{event.level.value}] {event.text}")
+
+    def on_progress(self, progress: JobProgress) -> None:
+        if progress.percent >= self._shown_percent + 10 or progress.percent == 100:
+            self._shown_percent = progress.percent
+            self._out.progress(
+                f"[write] 0x{progress.address:x} {progress.name} {progress.percent}%"
+            )
+
+    def on_finished(self, outcome: JobOutcome) -> None:
+        self.outcome = outcome
+
+    def wait(self, ops: Operations) -> JobOutcome:
+        """Handle the job's events until it ends. Ctrl+C only asks for a cancel, taken up
+        between events (an event is never cut off half way, so the record is written and the
+        port lock released); the job then ends as cancelled."""
+        asked: list[bool] = []
+
+        def ask(_signum: int, _frame: FrameType | None) -> None:
+            asked.append(True)
+
+        previous = signal.signal(signal.SIGINT, ask)
+        try:
+            cancelled = False
+            while self.outcome is None:
+                if asked and not cancelled:
+                    cancelled = True
+                    self._out.progress("[cancel] stopping the job...")
+                    ops.cancel()
+                try:
+                    call = self._calls.get(timeout=PUMP_WAIT_S)
+                except queue.Empty:
+                    continue
+                call()
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        return self.outcome
+
+
+def _operations(data: session.Data, job: Job, memory: IdentifyMemory) -> Operations:
+    return Operations(data.context, memory, job.dispatch, tracker=data.tracker, origin="cli")
+
+
+def _started(start: Callable[[], None], port: PortInfo) -> None:
+    try:
+        start()
+    except PortBusyError as exc:
+        raise CliError(
+            "port_busy",
+            f"{port.device} is in use by another Embr process (the window or another "
+            "embr-cli). Try again when it has finished.",
+        ) from exc
+    except PlanError as exc:
+        raise CliError("not_flashable", str(exc), status="refused", state=None) from exc
+
+
+def _ended(job: Job, outcome: JobOutcome, record: dict[str, Any]) -> None:
+    """CliError for a job that did not end OK (the record, if any, in `record`)."""
+    if outcome.result == RecordResult.OK:
+        return
+    if outcome.result == RecordResult.CANCELLED:
+        raise CliError(
+            "cancelled", "Cancelled; the flash may be incomplete.", status="cancelled", **record
+        )
+    if outcome.result == RecordResult.REFUSED:
+        raise CliError("refused", outcome.message, status="refused", checks=job.refusals, **record)
+    raise CliError("failed", outcome.message, **record)
+
+
+def _info_json(port: PortInfo, info: InfoEvent) -> dict[str, Any]:
+    return {
+        "port": port.device,
+        "connection": port.connection.value,
+        "chip": info.chip,
+        "revision": info.revision,
+        "mac": info.mac,
+        "flash_size": info.flash_size,
+        "security": {
+            "secure_boot": info.security.secure_boot,
+            "flash_encryption": info.security.flash_encryption,
+            "secure_download_mode": info.security.secure_download_mode,
+        },
+        "in_download_mode": info.in_download_mode,
+    }
+
+
+def _identify(data: session.Data, out: Output, memory: IdentifyMemory, port: PortInfo) -> Job:
+    job = Job(out)
+    ops = _operations(data, job, memory)
+    _started(lambda: ops.identify(port, job), port)
+    out.progress(f"[identify] {port.device}")
+    _ended(job, job.wait(ops), {})
+    if job.info is None:
+        raise CliError("failed", f"{port.device}: the board did not answer.")
+    return job
+
+
+def run_identify(options: argparse.Namespace, out: Output) -> int:
+    with session.data() as data:
+        port = port_of(options.port)
+        job = _identify(data, out, IdentifyMemory(), port)
+        info = job.info
+        assert info is not None
+        security = info.security
+
+        def on(flag: bool) -> str:
+            return "on" if flag else "off"
+
+        text = fields(
+            [
+                ("Port", f"{port.device} ({port.connection.value})"),
+                ("Chip", f"{info.chip} {info.revision}"),
+                ("MAC", info.mac),
+                ("Flash", info.flash_size or "-"),
+                (
+                    "Security",
+                    f"secure boot {on(security.secure_boot)}, flash encryption "
+                    f"{on(security.flash_encryption)}, secure download mode "
+                    f"{on(security.secure_download_mode)}",
+                ),
+            ]
+        )
+        return out.result(_info_json(port, info), text)
+
+
+def run_flash(options: argparse.Namespace, out: Output) -> int:
+    with session.data() as data:
+        firmware, version, _status = flash_target(options, data)
+        port = port_of(options.port)
+        baud = options.baud or default_baud(data.context.settings, port)
+        memory = IdentifyMemory()
+        if plan_chip(data.context, firmware, None) is None:  # several chips: ask the board
+            _identify(data, out, memory, port)
+        job = Job(out)
+        ops = _operations(data, job, memory)
+        version_id = version.id if version is not None else None
+        _started(lambda: ops.flash_firmware(firmware, port, baud, job, version_id=version_id), port)
+        out.progress(f"[flash] {firmware.name} to {port.device}")
+        outcome = job.wait(ops)
+        record = (
+            {"record_id": outcome.record_id, "log_file": f"logs/{outcome.log_file}"}
+            if outcome.record_id
+            else {}
+        )
+        _ended(job, outcome, record)
+        assert outcome.record_id is not None
+        stored = data.context.history.get(outcome.record_id)
+        name = firmware_path(data.library, firmware)
+        result = {
+            **record,
+            "firmware_id": firmware.id,
+            "firmware": name,
+            "version": version.seq if version is not None else None,
+            "port": port.device,
+            "chip": stored.chip_detected,
+            "revision": stored.chip_revision,
+            "mac": stored.mac,
+            "baud": stored.baud,
+            "erase_all": firmware.erase_all,
+            "duration_ms": stored.duration_ms,
+            "command": stored.command,
+            "entries": [
+                {
+                    "address": e.address,
+                    "name": e.name,
+                    "size": e.size,
+                    "sha256": e.sha256,
+                    "skipped": e.skipped,
+                }
+                for e in stored.entries
+            ],
+        }
+        which = f"{firmware.name} #{version.seq}" if version is not None else firmware.name
+        board = ", ".join(
+            x
+            for x in (
+                f"{stored.chip_detected or ''} {stored.chip_revision or ''}".strip(),
+                stored.mac or "",
+            )
+            if x
+        )
+        text = (
+            f"Flashed {which} to {port.device} ({board}) in {stored.duration_ms / 1000:.1f} s\n"
+            f"Record {outcome.record_id} in logs/{outcome.log_file}"
+        )
+        return out.result(result, text)
