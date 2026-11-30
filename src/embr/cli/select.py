@@ -4,6 +4,7 @@ core.storage.names), or --build-dir, the build folder a tracking firmware follow
 
 import argparse
 import copy
+import time
 from pathlib import Path
 from typing import Any
 
@@ -142,11 +143,28 @@ def flash_target(
             )
         firmware = data.versions.as_firmware(version)
     else:
-        status = data.tracker.check(source.id)
+        status = settled(data, source.id)
         refuse_unflashable(status)
         firmware = copy.deepcopy(status.firmware)
     firmware.erase_all = bool(options.erase_all)
     return firmware, version, status
+
+
+SETTLE_WAIT_S = 10.0
+"""How long a command waits for a build that is still being written (a post-build hook
+runs right after the build, within app.tracking.SETTLE_SECONDS of its last write)."""
+SETTLE_POLL_S = 0.5
+
+
+def settled(data: Data, firmware_id: str) -> TrackStatus:
+    """Tracker.check(), looking again while the build output is still being written, for up
+    to SETTLE_WAIT_S; then the status as it is (still BUILDING after that long)."""
+    status = data.tracker.check(firmware_id)
+    deadline = time.monotonic() + SETTLE_WAIT_S
+    while status.state == ResolveState.BUILDING and time.monotonic() < deadline:
+        time.sleep(SETTLE_POLL_S)
+        status = data.tracker.check(firmware_id)
+    return status
 
 
 def refuse_unflashable(status: TrackStatus) -> None:

@@ -19,6 +19,7 @@ from embr.cli.select import (
     firmware_path,
     flash_target,
     port_of,
+    settled,
     target,
 )
 from embr.core.firmware.model import Entry, Firmware, Source
@@ -218,7 +219,7 @@ def state_text(status: TrackStatus) -> str:
 def run_check(options: argparse.Namespace, out: Output) -> int:
     with session.data() as data:
         firmware = target(options, data)
-        status = data.tracker.check(firmware.id)
+        status = settled(data, firmware.id)
         result = {
             **brief(data.library, firmware),
             "state": status.state.value,

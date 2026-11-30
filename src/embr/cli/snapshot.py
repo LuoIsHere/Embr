@@ -10,7 +10,7 @@ from embr.app.versions import BackupAbandonedError
 from embr.cli import session
 from embr.cli.output import AddCommand, CliError, Output
 from embr.cli.query import version_json
-from embr.cli.select import add_target, brief, refuse_unflashable, target
+from embr.cli.select import add_target, brief, refuse_unflashable, settled, target
 from embr.core.versions import Origin
 
 
@@ -33,7 +33,7 @@ def run_snapshot(options: argparse.Namespace, out: Output) -> int:
                 f"{firmware.name} does not follow a build; only such firmware has versions.",
                 status="usage",
             )
-        refuse_unflashable(data.tracker.check(firmware.id))
+        refuse_unflashable(settled(data, firmware.id))
         store = data.context.versions
         before = store.latest(firmware.id)
         try:

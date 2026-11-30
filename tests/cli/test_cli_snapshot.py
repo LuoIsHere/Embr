@@ -1,6 +1,8 @@
 """embr-cli snapshot: a version of the current build (origin "cli"), nothing new for the same
 content, refusals; and two command lines backing up the same firmware at once."""
 
+import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -9,8 +11,9 @@ from cli_testkit import Ran, app_moved, gui_data, idf_copy, rebuilt
 
 from embr.app import versions as app_versions
 from embr.app.context import open_context
-from embr.app.tracking import Tracker
+from embr.app.tracking import SETTLE_SECONDS, Tracker
 from embr.app.versions import BuildVersions, Prepared
+from embr.cli import select
 from embr.core.storage.paths import AppPaths
 from embr.core.versions import Origin
 
@@ -99,3 +102,35 @@ def test_two_command_lines_at_once_get_numbers_of_their_own(
         first.close()
         second.close()
     assert sorted(v.seq for v in made) == [1, 2]
+
+
+def _just_built(build: Path, seconds_ago: float) -> None:
+    """The app image written `seconds_ago`: a build that may still be writing."""
+    app = build / "hello_esp32s3.bin"
+    data = bytearray(app.read_bytes())
+    data[-1] ^= 0xFF
+    app.write_bytes(bytes(data))
+    stamp = time.time() - seconds_ago
+    os.utime(app, (stamp, stamp))
+
+
+def test_a_build_still_being_written_is_waited_for(
+    run: Callable[..., Ran], build: Path, hello: str
+) -> None:
+    """A post-build hook runs right after the build: snapshot waits until it settles."""
+    _just_built(build, seconds_ago=SETTLE_SECONDS - 1)
+    started = time.monotonic()
+    ran = run("snapshot", "hello", "--json")
+    assert ran.code == 0, ran.err
+    assert ran.json["data"]["created"] is True
+    assert time.monotonic() - started >= 0.5  # it did wait
+
+
+def test_a_build_that_does_not_settle_is_refused(
+    run: Callable[..., Ran], build: Path, hello: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(select, "SETTLE_WAIT_S", 0.0)
+    _just_built(build, seconds_ago=0)
+    ran = run("snapshot", "hello", "--json")
+    assert (ran.code, ran.json["error"]["code"]) == (3, "not_flashable")
+    assert ran.json["error"]["state"] == "building"
