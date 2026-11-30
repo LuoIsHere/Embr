@@ -435,6 +435,7 @@ def repo(pr: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Repo:
     resources = dist / "_internal" / "embr" / "resources"
     resources.mkdir(parents=True)
     (dist / "Embr.exe").write_bytes(b"MZ fake exe")
+    (dist / "embr-cli.exe").write_bytes(b"MZ fake console exe")
     (resources / "build.txt").write_text("2026-11-01 08:12 UTC\n", encoding="utf-8")
     (dist / "_internal" / "base_library.zip").write_bytes(b"PK fake")
     toc = root / "build" / "Embr" / "PYZ-00.toc"
@@ -484,6 +485,7 @@ def test_main_packages_the_release(
         f"{NAME}/{p}"
         for p in (
             "Embr.exe",
+            "embr-cli.exe",
             "_internal/embr/resources/build.txt",
             "_internal/base_library.zip",
             "LICENSE",
@@ -503,6 +505,7 @@ def test_main_packages_the_release(
     }
     assert staged == files
     assert read[f"{NAME}/Embr.exe"] == b"MZ fake exe"
+    assert read[f"{NAME}/embr-cli.exe"] == b"MZ fake console exe"
     for copied in ("LICENSE", "README.md", "CHANGELOG.md", "TRADEMARKS.md"):
         assert read[f"{NAME}/{copied}"] == (repo.root / copied).read_bytes(), copied
 
@@ -570,7 +573,9 @@ def test_main_rewrites_the_checksum_on_a_second_run(
     assert {p.name for p in repo.release.iterdir()} == {NAME, ZIP_NAME, f"{ZIP_NAME}.sha256"}
 
 
-@pytest.mark.parametrize("missing", ["Embr.exe", "_internal/embr/resources/build.txt"])
+@pytest.mark.parametrize(
+    "missing", ["Embr.exe", "embr-cli.exe", "_internal/embr/resources/build.txt"]
+)
 def test_main_refuses_an_incomplete_build(
     pr: Any, repo: _Repo, missing: str, capsys: pytest.CaptureFixture[str]
 ) -> None:

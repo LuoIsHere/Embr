@@ -23,6 +23,7 @@ ZIP_NAME = f"{NAME}.zip"
 BUILD_TXT = "_internal/embr/resources/build.txt"
 REQUIRED = (
     "Embr.exe",
+    "embr-cli.exe",
     "LICENSE",
     "THIRD_PARTY_NOTICES",
     "ESPTOOL.txt",
@@ -33,6 +34,7 @@ REQUIRED = (
     "_internal/embr/resources/esptool.cfg",
 )
 EXE = b"MZ synthetic exe"
+CLI_EXE = b"MZ synthetic console exe"
 
 
 def _load() -> Any:
@@ -53,6 +55,7 @@ def _members() -> dict[str, bytes]:
     """The files of a good package, relative to its folder."""
     return {
         "Embr.exe": EXE,
+        "embr-cli.exe": CLI_EXE,
         "LICENSE": b"GPL TEXT\r\n",
         "THIRD_PARTY_NOTICES": b"list\r\n\r\nFull license texts\r\n------------------\r\n",
         "ESPTOOL.txt": b"esptool note\r\n",
@@ -381,14 +384,15 @@ def test_main_runs_the_worker_check_on_the_extracted_exe(
     before = sorted(p.name for p in archive.parent.iterdir())
     assert _main(vr, monkeypatch, str(archive)) == 0
     assert capsys.readouterr().out == f"ok: {ZIP_NAME}\n"
-    assert len(worker.calls) == 1
-    command = worker.calls[0]
-    assert command[:2] == [sys.executable, str(REPO / "scripts" / "check_frozen_worker.py")]
-    assert len(command) == 3
-    exe = Path(command[2])
-    assert exe.is_absolute()
-    assert exe.name == "Embr.exe" and exe.parent.name == NAME
-    assert worker.seen == [EXE], "Embr.exe was not extracted from the zip before the check"
+    assert len(worker.calls) == 2  # each exe runs the worker
+    for command in worker.calls:
+        assert command[:2] == [sys.executable, str(REPO / "scripts" / "check_frozen_worker.py")]
+        assert len(command) == 3
+    exes = [Path(command[2]) for command in worker.calls]
+    assert all(exe.is_absolute() and exe.parent.name == NAME for exe in exes)
+    assert [exe.name for exe in exes] == ["Embr.exe", "embr-cli.exe"]
+    assert worker.seen == [EXE, CLI_EXE], "the exes were not extracted before the check"
+    exe = exes[0]
     assert archive.parent not in exe.parents, "extracted next to the zip"
     assert not exe.parent.parent.exists(), "the extraction folder was left behind"
     assert sorted(p.name for p in archive.parent.iterdir()) == before
@@ -405,7 +409,7 @@ def test_main_accepts_a_relative_path(
     monkeypatch.chdir(tmp_path)
     assert _main(vr, monkeypatch, f"dist/release/{ZIP_NAME}") == 0
     assert capsys.readouterr().out == f"ok: {ZIP_NAME}\n"
-    assert worker.seen == [EXE]
+    assert worker.seen == [EXE, CLI_EXE]
 
 
 def test_main_fails_when_the_worker_check_fails(
@@ -418,9 +422,11 @@ def test_main_fails_when_the_worker_check_fails(
     worker.returncode = 1
     assert _main(vr, monkeypatch, str(_package(tmp_path))) == 1
     out = capsys.readouterr().out
-    assert out.startswith("FAIL: ") and "worker check failed" in out
-    assert "ok:" not in out
-    assert len(worker.calls) == 1
+    assert out.splitlines() == [
+        "FAIL: the worker check failed on the extracted Embr.exe",
+        "FAIL: the worker check failed on the extracted embr-cli.exe",
+    ]
+    assert len(worker.calls) == 2
 
 
 @pytest.mark.parametrize(

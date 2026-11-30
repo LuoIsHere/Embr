@@ -1,5 +1,5 @@
 """Check a release package made by package_release.py (release workflow), then run the
-worker check on the Embr.exe extracted from it.
+worker check on the Embr.exe and the embr-cli.exe extracted from it.
 
     uv run python scripts/verify_release.py dist/release/embr_<version>_windows_x64.zip
 
@@ -17,11 +17,13 @@ import zipfile
 from pathlib import Path
 
 from embr import __version__
+from embr.cli import PROG
 
 SCRIPTS = Path(__file__).resolve().parent
 NAME = f"embr_{__version__}_windows_x64"
 REQUIRED = (
     "Embr.exe",
+    f"{PROG}.exe",
     "LICENSE",
     "THIRD_PARTY_NOTICES",
     "ESPTOOL.txt",
@@ -45,12 +47,14 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as folder:
             with zipfile.ZipFile(archive) as zf:
                 zf.extractall(folder)
-            exe = Path(folder) / NAME / "Embr.exe"
-            worker = subprocess.run(
-                [sys.executable, str(SCRIPTS / "check_frozen_worker.py"), str(exe)], check=False
-            )
-            if worker.returncode != 0:
-                problems.append("the worker check failed on the extracted Embr.exe")
+            for exe_name in ("Embr.exe", f"{PROG}.exe"):
+                exe = Path(folder) / NAME / exe_name
+                worker = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "check_frozen_worker.py"), str(exe)],
+                    check=False,
+                )
+                if worker.returncode != 0:
+                    problems.append(f"the worker check failed on the extracted {exe_name}")
     for problem in problems:
         print(f"FAIL: {problem}")
     if problems:

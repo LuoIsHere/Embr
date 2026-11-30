@@ -233,9 +233,10 @@ def test_package_job_builds_checks_and_verifies(release: dict[str, Any]) -> None
     build = _index(steps, "scripts/package_release.py")
     assert runs[build].strip() == "uv run python scripts/package_release.py", "not a full build"
     worker = _index(steps, "scripts/check_frozen_worker.py")
-    assert runs[worker].strip() == (
-        "uv run python scripts/check_frozen_worker.py dist/Embr/Embr.exe"
-    )
+    assert runs[worker].strip().splitlines() == [
+        "uv run python scripts/check_frozen_worker.py dist/Embr/Embr.exe",
+        "uv run python scripts/check_frozen_worker.py dist/Embr/embr-cli.exe",
+    ]
     verify = _index(steps, "scripts/verify_release.py")
     upload = [i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/upload-")]
     assert len(upload) == 1

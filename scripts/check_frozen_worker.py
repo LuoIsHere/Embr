@@ -1,7 +1,9 @@
-"""Smoke-check a packaged build: the GUI-subsystem exe must deliver worker events over
-pipes, and cancel must kill a worker stuck connecting.
+"""Smoke-check a packaged exe (Embr.exe, GUI subsystem, or embr-cli.exe, console): started
+with --worker it must deliver worker events over pipes, and cancel must kill a worker stuck
+connecting.
 
     uv run python scripts/check_frozen_worker.py dist/Embr/Embr.exe
+    uv run python scripts/check_frozen_worker.py dist/Embr/embr-cli.exe
 """
 
 import socket

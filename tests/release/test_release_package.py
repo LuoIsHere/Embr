@@ -41,6 +41,7 @@ RULE = "=" * 78
 COPYRIGHT = "Copyright © 2026 @LuoIsHere"
 TOP_FILES = (
     "Embr.exe",
+    "embr-cli.exe",
     "LICENSE",
     "README.md",
     "CHANGELOG.md",

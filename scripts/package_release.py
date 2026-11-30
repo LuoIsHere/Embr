@@ -1,5 +1,6 @@
 """Build the release package: dist/release/embr_<version>_windows_x64.zip
-holding the folder of the same name with Embr.exe, _internal/, LICENSE, THIRD_PARTY_NOTICES
+holding the folder of the same name with Embr.exe, embr-cli.exe, _internal/, LICENSE,
+THIRD_PARTY_NOTICES
 (the list from the repository plus the full license texts of everything bundled),
 ESPTOOL.txt, README.md, CHANGELOG.md and TRADEMARKS.md;
 next to it <zip name>.sha256 ("<hash>  <name>").
@@ -25,6 +26,7 @@ from pathlib import Path
 import esptool
 
 from embr import __version__
+from embr.cli import PROG
 
 REPO = Path(__file__).resolve().parents[1]
 DIST = REPO / "dist" / "Embr"
@@ -59,9 +61,10 @@ def main() -> int:
         subprocess.run(
             [sys.executable, "-m", "PyInstaller", "Embr.spec", "--noconfirm"], cwd=REPO, check=True
         )
-    exe = DIST / "Embr.exe"
-    if not exe.is_file() or not (DIST / "_internal" / "embr" / "resources" / "build.txt").is_file():
-        print(f"FAIL: {DIST} is not a complete build (Embr.exe, build.txt)")
+    exes = (DIST / "Embr.exe", DIST / f"{PROG}.exe")
+    build_txt = DIST / "_internal" / "embr" / "resources" / "build.txt"
+    if not all(exe.is_file() for exe in exes) or not build_txt.is_file():
+        print(f"FAIL: {DIST} is not a complete build (Embr.exe, {PROG}.exe, build.txt)")
         return 1
 
     listed = (REPO / "THIRD_PARTY_NOTICES").read_text(encoding="utf-8")

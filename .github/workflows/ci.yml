@@ -36,7 +36,9 @@ jobs:
       - name: Build and package
         run: uv run python scripts/package_release.py
       - name: Worker check on the build
-        run: uv run python scripts/check_frozen_worker.py dist/Embr/Embr.exe
+        run: |
+          uv run python scripts/check_frozen_worker.py dist/Embr/Embr.exe
+          uv run python scripts/check_frozen_worker.py dist/Embr/embr-cli.exe
       - name: Check the package
         run: |
           name="embr_$(uv run python -c 'import embr; print(embr.__version__)')_windows_x64"
