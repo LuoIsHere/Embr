@@ -3,6 +3,8 @@ user_version."""
 
 import shutil
 import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 from embr.core.storage.documents import backup_folder
@@ -73,6 +75,23 @@ def open_database(path: Path, backup_root: Path, *, migrate: bool = True) -> sql
         _migrate(connection, version)
         version += 1
     return connection
+
+
+@contextmanager
+def write_transaction(connection: sqlite3.Connection) -> Generator[None]:
+    """BEGIN IMMEDIATE ... COMMIT (ROLLBACK on an exception): the database write lock is
+    taken at the start, not at the first write, so what is read inside cannot be changed
+    by another process (the GUI or the command line) before the block ends. Used where
+    reading and acting on the result must not interleave with the other process: deleting
+    archive files no row refers to, and a backup referring to stored files. Another
+    process's transaction is waited for up to the connection timeout (5 s)."""
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        connection.rollback()
+        raise
+    connection.commit()
 
 
 def _migrate(connection: sqlite3.Connection, version: int) -> None:

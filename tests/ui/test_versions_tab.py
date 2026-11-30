@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 
 from embr.app import versions as app_versions
 from embr.app.merging import MergeOptions
+from embr.app.versions import Copied, Prepared
 from embr.core.versions import Origin, Version, VersionEntry, VersionParams
 from embr.ui import dialogs
 from embr.ui.window import EmbrWindow
@@ -254,6 +255,45 @@ def test_a_build_changed_during_the_copy_adds_no_version(
     assert title == "Not backed up" and "changed while it was being backed up" in lines[0]
     assert not window.library.versions.busy(firmware_id)
     assert tab.shown == []
+
+
+def test_a_backup_whose_reused_file_is_removed_meanwhile_is_abandoned(
+    window: EmbrWindow,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    notices: list[tuple[str, list[str]]],
+) -> None:
+    firmware_id, app = _tracked(window, tmp_path)
+    first = _backup(window, firmware_id)
+    _rebuilt(window, firmware_id, app)  # a new app; the other files are reused
+    versions = window.library.versions
+    copy = versions.copy
+
+    def copy_then_removed(prepared: Prepared) -> Copied:
+        copied = copy(prepared)
+        reused = next(e.sha256 for e in first.entries if e.sha256 in dict(copied.files))
+        # another Embr process deletes it (its own version delete or Clean archive)
+        (window.context.paths.archive / f"{reused}.bin").unlink()
+        return copied
+
+    monkeypatch.setattr(versions, "copy", copy_then_removed)
+
+    def backup_build(*_args: Any) -> str:
+        return ""
+
+    monkeypatch.setattr(dialogs, "backup_build", backup_build)
+    _copy_at_once(window)
+    _shown(window, firmware_id)
+
+    window.firmware_view.entries.backup_button.click()
+    assert [v.id for v in window.context.versions.for_firmware(firmware_id)] == [first.id]
+    assert notices == [
+        (
+            "Not backed up",
+            ["A file this backup reuses was removed by another Embr process. Back up again."],
+        )
+    ]
+    assert not versions.busy(firmware_id)
 
 
 def test_dragged_column_widths_are_kept(window: EmbrWindow, tmp_path: Path) -> None:

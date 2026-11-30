@@ -161,9 +161,14 @@ class Archiver:
     def clean(self, sha256s: list[str]) -> Cleaned:
         """Delete the given archive files; hashes still referenced are skipped. A file that
         cannot be removed (in use) stays indexed, so the next Clean archive lists it again."""
-        referenced = self._referenced()
-        wanted = {s for s in sha256s if s not in referenced}
-        in_use = self._ctx.archive.delete(wanted)
+        referenced: set[str] = set()
+
+        def keep() -> set[str]:  # worked out inside the archive's write transaction
+            referenced.update(self._referenced())
+            return referenced
+
+        in_use = self._ctx.archive.delete(sha256s, keep=keep)
+        wanted = set(sha256s) - referenced
         return Cleaned(deleted=len(wanted) - len(in_use), in_use=len(in_use))
 
     def _referenced(self) -> set[str]:

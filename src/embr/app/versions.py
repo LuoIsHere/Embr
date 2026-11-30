@@ -36,6 +36,7 @@ from embr.core.firmware.kinds import EntryKind
 from embr.core.firmware.model import AddressSource, Entry, Firmware, FlashParams, Source
 from embr.core.firmware.store import default_name_archived
 from embr.core.firmware.tracking import digest
+from embr.core.storage.database import write_transaction
 from embr.core.storage.ids import new_id
 from embr.core.vcs import GitState
 from embr.core.versions import Origin, Version, VersionDraft, VersionEntry, VersionParams
@@ -44,6 +45,18 @@ from embr.i18n import N_
 
 class VersionBusyError(PlanError):
     """A backup of the same firmware is already in progress."""
+
+
+ABANDONED = N_("A file this backup reuses was removed by another Embr process. Back up again.")
+
+
+class BackupAbandonedError(RuntimeError):
+    """commit() found a copied file missing from the archive: another Embr process deleted
+    it (deleting versions, a firmware, or Clean archive) after copy() reused it. Nothing
+    was written; backing up again stores it again."""
+
+    def __init__(self) -> None:
+        super().__init__(ABANDONED)
 
 
 @dataclass(frozen=True)
@@ -177,7 +190,11 @@ class BuildVersions:
     ) -> Version:
         """Index the stored files and write the version, in one transaction; the backup is
         no longer in progress afterwards, whatever happens. KeyError when the firmware was
-        deleted while the files were copied (nothing is written)."""
+        deleted while the files were copied (nothing is written). The transaction takes the
+        write lock first and then checks that every copied file is still in the archive
+        with its size: another process deletes unreferenced files under the same lock
+        (core.archive.Archive.delete), so either it removed one before (this backup raises
+        BackupAbandonedError, nothing written) or it sees this version's references."""
         firmware = prepared.firmware
         try:
             if self._running.get(firmware.id) is not prepared:
@@ -211,12 +228,21 @@ class BuildVersions:
                 build_path=firmware.build_ref.path if firmware.build_ref is not None else "",
                 note=note,
             )
-            with self._ctx.database:
-                for sha, size in dict(copied.files).items():
+            files = dict(copied.files)
+            with write_transaction(self._ctx.database):
+                if not all(self._stored(sha, size) for sha, size in files.items()):
+                    raise BackupAbandonedError()
+                for sha, size in files.items():
                     self._ctx.archive.register(sha, size)
                 return self._ctx.versions.insert(draft)
         finally:
             self.abandon(prepared)
+
+    def _stored(self, sha256: str, size: int) -> bool:
+        try:
+            return self._ctx.archive.path(sha256).stat().st_size == size
+        except OSError:
+            return False
 
     def in_progress(self) -> set[str]:
         """sha256 of every file the backups in progress use, from prepare() on, so deleting
@@ -293,8 +319,14 @@ class BuildVersions:
         return sum(size for sha, size in sizes.items() if sha not in kept)
 
     def _reclaim(self, used: set[str]) -> None:
-        kept = firmware_references(self._ctx) | self._ctx.versions.referenced() | self.in_progress()
-        self._ctx.archive.delete(used - kept)
+        def kept() -> set[str]:  # worked out inside the archive's write transaction
+            return (
+                firmware_references(self._ctx)
+                | self._ctx.versions.referenced()
+                | self.in_progress()
+            )
+
+        self._ctx.archive.delete(used, keep=kept)
 
     # ---- using a version ------------------------------------------------------------------
 

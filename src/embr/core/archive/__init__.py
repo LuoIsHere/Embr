@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from embr.core.storage.atomic import write_whole
+from embr.core.storage.database import write_transaction
 from embr.core.storage.ids import new_id
 
 
@@ -143,22 +144,28 @@ class Archive:
         keep = set(referenced)
         return [f for f in self.files() if f.sha256 not in keep]
 
-    def delete(self, sha256s: Iterable[str]) -> list[str]:
+    def delete(self, sha256s: Iterable[str], *, keep: Callable[[], set[str]] = set) -> list[str]:
         """Remove each file, then its index rows (file and names); a file already gone only
         loses its rows. A file that cannot be removed (in use by another program, no
         permission) keeps its rows, so it is listed again next time. Returns the hashes
-        whose file could not be removed. Unknown hashes are ignored."""
-        kept: list[str] = []
-        for sha in sorted(set(sha256s)):
-            try:
-                self.path(sha).unlink(missing_ok=True)
-            except OSError:
-                kept.append(sha)
-                continue
-            with self._db:
+        whose file could not be removed. Unknown hashes are ignored.
+        `keep` gives the hashes still referred to; it is called, and the files removed, in
+        one write transaction (storage.database.write_transaction), so another Embr
+        process cannot start referring to a file between the check and its removal (a
+        backup there checks its files in the same kind of transaction). Those hashes are
+        skipped and not reported."""
+        in_use: list[str] = []
+        with write_transaction(self._db):
+            kept = keep()
+            for sha in sorted(set(sha256s) - kept):
+                try:
+                    self.path(sha).unlink(missing_ok=True)
+                except OSError:
+                    in_use.append(sha)
+                    continue
                 self._db.execute("DELETE FROM archive_names WHERE sha256 = ?", (sha,))
                 self._db.execute("DELETE FROM archive_files WHERE sha256 = ?", (sha,))
-        return kept
+        return in_use
 
 
 def _holds(path: Path, sha256: str) -> bool:

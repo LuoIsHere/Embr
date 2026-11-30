@@ -792,6 +792,9 @@ TEXT: dict[str, str] = {
     "Already backed up": "已有相同版本",
     "The current build matches version #{0} ({1}).": "当前构建与版本 #{0}（{1}）一致。",
     "Not backed up": "未备份",
+    "A file this backup reuses was removed by another Embr process. Back up again.": (
+        "此次备份复用的文件已被另一个 Embr 进程删除，请重新备份。"
+    ),
     "Save as firmware…": "另存为固件…",
     "Pin": "固定",
     "Unpin": "取消固定",

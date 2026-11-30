@@ -24,7 +24,7 @@ from embr.app.locations import firmware_location
 from embr.app.merging import Merger
 from embr.app.packages import Packager, Placement
 from embr.app.tracking import BuildChangedError
-from embr.app.versions import Copied, Prepared
+from embr.app.versions import BackupAbandonedError, Copied, Prepared
 from embr.core.firmware.entries import FolderError
 from embr.core.firmware.files import local_file
 from embr.core.firmware.import_idf import IdfBuildError, build_dir_below
@@ -438,6 +438,11 @@ class LibraryActions:
         except KeyError:
             window.note("dim", f"[version] {name} was deleted during the backup")
             window.changed()
+            return
+        except BackupAbandonedError as exc:
+            window.note("warning", f"[version] {name}: not backed up, {exc}")
+            window.changed()
+            dialogs.notice(window, tr("Not backed up"), [html.escape(tr(str(exc)))])
             return
         window.note("ok", f"[version] {name}: backed up as #{version.seq} '{version.name}'")
         window.changed()

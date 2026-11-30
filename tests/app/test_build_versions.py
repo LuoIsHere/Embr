@@ -30,11 +30,11 @@ from embr.app import versions as app_versions
 from embr.app.archiving import Archiver
 from embr.app.checklist import CheckState, preflight
 from embr.app.chips import firmware_chips
-from embr.app.context import AppContext
+from embr.app.context import AppContext, open_context
 from embr.app.flashplan import PlanError
 from embr.app.library import Library
 from embr.app.tracking import SETTLE_SECONDS, BuildChangedError, Tracker
-from embr.app.versions import BuildVersions, Prepared, VersionBusyError
+from embr.app.versions import BackupAbandonedError, BuildVersions, Prepared, VersionBusyError
 from embr.core.archive import ArchiveFile
 from embr.core.firmware.files import archive_ref
 from embr.core.firmware.image_header import read_image_header
@@ -578,6 +578,57 @@ def test_deleting_a_version_during_a_backup_keeps_the_files_it_reuses(
         assert context.archive.has(entry.sha256)
         assert (context.paths.archive / f"{entry.sha256}.bin").is_file()
     assert rig.versions.in_progress() == set()
+
+
+@pytest.mark.parametrize("removal", ["delete version", "clean archive"])
+def test_a_backup_whose_file_another_process_removed_is_abandoned(
+    context: AppContext, tmp_path: Path, no_git: list[Path], removal: str
+) -> None:
+    """The GUI and the command line each have their own connection and know nothing of the
+    other's backups in progress; the database write lock orders removal and commit."""
+    rig = _rig(context, tmp_path)
+    first = _backup(rig)
+    flip_last_byte(rig.app)  # a new app; the bootloader and partition table stay the same
+    prepared = rig.versions.prepare(rig.firmware_id)
+    assert isinstance(prepared, Prepared)
+    copied = rig.versions.copy(prepared)  # reuses the files the first version stored
+    other = open_context(context.paths, cli=True)
+    try:
+        other_versions = BuildVersions(other, Tracker(other, persist=False))
+        if removal == "delete version":
+            other_versions.delete([first.id])
+        else:
+            rig.versions.delete([first.id])  # this process keeps the files it reuses...
+            shared = [sha for sha, _ in copied.files if context.archive.has(sha)]
+            assert shared
+            # ...the other process does not know about this backup
+            archiver = Archiver(other, Tracker(other, persist=False))
+            assert archiver.clean(shared).deleted == len(set(shared))
+    finally:
+        other.close()
+
+    with pytest.raises(BackupAbandonedError):
+        rig.versions.commit(prepared, copied, origin=Origin.MANUAL)
+    assert context.versions.for_firmware(rig.firmware_id) == []  # nothing written
+    assert rig.versions.in_progress() == set()
+    again = _backup(rig)  # backing up again stores the files again
+    assert all(context.archive.has(e.sha256) for e in again.entries)
+
+
+def test_files_a_committed_backup_reuses_stay_when_another_process_deletes(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    first = _backup(rig)
+    flip_last_byte(rig.app)
+    second = _backup(rig)
+    other = open_context(context.paths, cli=True)
+    try:
+        BuildVersions(other, Tracker(other, persist=False)).delete([first.id])
+    finally:
+        other.close()
+    for entry in second.entries:
+        assert (context.paths.archive / f"{entry.sha256}.bin").is_file()
 
 
 def test_clean_archive_keeps_the_files_of_a_backup_in_progress(
