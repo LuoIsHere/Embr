@@ -1,0 +1,171 @@
+"""Naming a firmware on the command line: its id, its path PROJECT/GROUP/NAME (PROJECT/NAME
+when it has no group, NAME for standalone firmware; names cannot contain "/", see
+core.storage.names), or --build-dir, the build folder a tracking firmware follows."""
+
+import argparse
+import copy
+from pathlib import Path
+from typing import Any
+
+from embr.app.library import Library
+from embr.app.tracking import STATE_TEXT, TrackStatus
+from embr.cli.output import CliError, posix
+from embr.cli.session import Data
+from embr.core.firmware.model import Firmware
+from embr.core.firmware.tracking import ResolveState
+from embr.core.serial import ConnectionType, PortInfo, list_ports
+from embr.core.storage.ids import is_id
+from embr.core.versions import Version
+
+FW_HELP = (
+    "firmware ID, or PROJECT/GROUP/NAME (PROJECT/NAME without a group, NAME for standalone "
+    "firmware); names ignore case"
+)
+BUILD_DIR_HELP = (
+    "the build folder the firmware follows: an ESP-IDF build folder, or "
+    "<project>/.pio/build/<env> for PlatformIO"
+)
+
+
+def add_target(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("firmware", nargs="?", metavar="FW", help=FW_HELP)
+    parser.add_argument("--build-dir", metavar="PATH", help=BUILD_DIR_HELP)
+
+
+def firmware_path(library: Library, firmware: Firmware) -> str:
+    """PROJECT/GROUP/NAME, PROJECT/NAME or NAME."""
+    if firmware.project_id is None:
+        return firmware.name
+    try:
+        project = library.project(firmware.project_id).name
+    except KeyError:
+        return firmware.name
+    return "/".join(part for part in (project, firmware.device, firmware.name) if part)
+
+
+def brief(library: Library, firmware: Firmware) -> dict[str, Any]:
+    """How a firmware is named in JSON output and in candidate lists."""
+    return {"id": firmware.id, "path": firmware_path(library, firmware)}
+
+
+def target(options: argparse.Namespace, data: Data) -> Firmware:
+    """The firmware the options name. CliError (usage, not_found, ambiguous; exit code 2)
+    otherwise."""
+    spec: str | None = options.firmware
+    build_dir: str | None = options.build_dir
+    if (spec is None) == (build_dir is None):
+        raise CliError("usage", "Name one firmware: FW or --build-dir PATH.", status="usage")
+    library = data.library
+    every = data.context.firmware.all()
+    if build_dir is not None:
+        return _by_build_dir(library, Path(build_dir))
+    assert spec is not None
+    if is_id(spec):
+        found = next((f for f in every if f.id == spec), None)
+        if found is not None:
+            return found
+    key = spec.casefold()
+    matches = [f for f in every if firmware_path(library, f).casefold() == key]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise CliError(
+            "ambiguous",
+            f"{len(matches)} firmware are named {spec}; use one of their IDs.",
+            status="usage",
+            candidates=[brief(library, f) for f in matches],
+        )
+    last = key.rsplit("/", 1)[-1]
+    near = [f for f in every if last and last in f.name.casefold()]
+    raise CliError(
+        "not_found",
+        f"No firmware is named {spec}." + (" Similar: see candidates." if near else ""),
+        status="usage",
+        candidates=[brief(library, f) for f in near],
+    )
+
+
+def _by_build_dir(library: Library, folder: Path) -> Firmware:
+    resolved = folder.resolve()
+    if resolved.parent.name == "build" and resolved.parent.parent.name == ".pio":
+        found = library.tracking_firmware_for_env(resolved.parents[2], resolved.name)
+    else:
+        found = library.tracking_firmware_for(resolved)
+    if found is None:
+        raise CliError(
+            "not_found", f"No firmware follows {posix(resolved)}.", status="usage", candidates=[]
+        )
+    return found
+
+
+def add_flash_options(parser: argparse.ArgumentParser) -> None:
+    """What to write and where: shared by `command` and `flash`."""
+    add_target(parser)
+    parser.add_argument("--port", required=True, metavar="PORT", help="serial port, e.g. COM7")
+    parser.add_argument("--version", type=int, metavar="N", help="a stored build version (#N)")
+    parser.add_argument(
+        "--erase-all",
+        action="store_true",
+        help="erase the whole flash first (never taken from the firmware's own setting)",
+    )
+    parser.add_argument("--baud", type=int, metavar="B", help="baud rate (UART bridges only)")
+
+
+def port_of(device: str) -> PortInfo:
+    """The listed serial port named `device` (case ignored), or one of unknown connection
+    when it is not listed (the job then fails to open it, as esptool would)."""
+    found = next((p for p in list_ports() if p.device.casefold() == device.casefold()), None)
+    return found or PortInfo(device, None, None, None, "", ConnectionType.UNKNOWN, None)
+
+
+def flash_target(
+    options: argparse.Namespace, data: Data
+) -> tuple[Firmware, Version | None, TrackStatus | None]:
+    """The firmware object a flash writes: a stored version (--version N; no build check), or
+    the current build, checked as the GUI checks it right before a flash (CliError
+    needs_confirmation or not_flashable, exit code 3, when it cannot be flashed). erase_all
+    is --erase-all, whatever the firmware's own setting."""
+    source = target(options, data)
+    version: Version | None = None
+    status: TrackStatus | None = None
+    if options.version is not None:
+        version = next(
+            (v for v in data.context.versions.for_firmware(source.id) if v.seq == options.version),
+            None,
+        )
+        if version is None:
+            raise CliError(
+                "not_found",
+                f"{source.name} has no version #{options.version}.",
+                status="usage",
+                candidates=[],
+            )
+        firmware = data.versions.as_firmware(version)
+    else:
+        status = data.tracker.check(source.id)
+        refuse_unflashable(status)
+        firmware = copy.deepcopy(status.firmware)
+    firmware.erase_all = bool(options.erase_all)
+    return firmware, version, status
+
+
+def refuse_unflashable(status: TrackStatus) -> None:
+    """CliError (exit code 3) when the checked build cannot be flashed."""
+    if status.state.flashable:
+        return
+    name = status.firmware.name
+    if status.state == ResolveState.NEEDS_CONFIRMATION:
+        raise CliError(
+            "needs_confirmation",
+            f"{name}: the build changed in a way that needs confirming. Confirm the changes in "
+            "the Embr window first.",
+            status="refused",
+            changes=[c.message for c in status.changes],
+        )
+    reasons = "; ".join(status.problems)
+    raise CliError(
+        "not_flashable",
+        f"{name}: {STATE_TEXT[status.state]}" + (f" ({reasons})" if reasons else "") + ".",
+        status="refused",
+        state=status.state.value,
+    )

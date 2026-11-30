@@ -143,6 +143,58 @@ def second(created_at: str) -> str:
     return created_at[:19].replace("T", " ")
 
 
+def framework_text(version: "Version") -> str:
+    """ "ESP-IDF <version>"; for a PlatformIO Arduino build (VersionParams.use_app_version
+    is False) "Arduino <version>" and, after a middle dot, the ESP-IDF version the Arduino
+    core was built with; "" when nothing is known."""
+    p = version.params
+    idf = f"ESP-IDF {p.idf_version}" if p.idf_version else ""
+    if p.use_app_version:
+        return idf
+    arduino = f"Arduino {p.arduino_version}" if p.arduino_version else "Arduino"
+    return f"{arduino} · {idf}" if idf else arduino
+
+
+def changes_text(
+    version: "Version", previous: "Version | None", *, arrow: str, flash_settings: str
+) -> str:
+    """Entries whose content differs from the previous version (by name, also added or
+    removed ones; an added entry of the same kind and address as a removed one is shown
+    as "old <arrow> new"), then `flash_settings` when chip, flash, reset or stub differ;
+    "" for the first version."""
+    if previous is None:
+        return ""
+    now = {e.name: e.sha256 for e in version.entries}
+    before = {e.name: e.sha256 for e in previous.entries}
+    removed = [e for e in previous.entries if e.name not in now]
+    renamed: dict[str, str] = {}
+    for entry in version.entries:
+        if entry.name in before:
+            continue
+        old = next((r for r in removed if (r.kind, r.address) == (entry.kind, entry.address)), None)
+        if old is not None:
+            removed.remove(old)
+            renamed[entry.name] = old.name
+    names = [
+        f"{renamed[n]} {arrow} {n}" if n in renamed else n for n in now if before.get(n) != now[n]
+    ]
+    names += [e.name for e in removed]
+    if version.chip != previous.chip or _settings(version.params) != _settings(previous.params):
+        names.append(flash_settings)
+    return ", ".join(names)
+
+
+def _settings(params: "VersionParams") -> tuple[object, ...]:
+    return (
+        params.flash_mode,
+        params.flash_freq,
+        params.flash_size,
+        params.before,
+        params.after,
+        params.stub,
+    )
+
+
 class VersionStore:
     """Versions over an open embr.sqlite connection (see storage.database)."""
 

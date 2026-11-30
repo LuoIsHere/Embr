@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from embr.app.tracking import TrackStatus
 from embr.core.firmware.model import Firmware
-from embr.core.versions import Origin, Version, VersionParams, minute
+from embr.core.versions import Origin, Version, changes_text, framework_text, minute
 from embr.i18n import N_, tr
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.dialogs.device import size_text
@@ -59,53 +59,14 @@ FLASH_SETTINGS = N_("flash settings")
 
 
 def shown_framework(version: Version) -> str:
-    """ "ESP-IDF <version>"; for a PlatformIO Arduino build (VersionParams.use_app_version
-    is False) "Arduino <version>" and, after a middle dot, the ESP-IDF version the Arduino
-    core was built with; "" when nothing is known."""
-    p = version.params
-    idf = f"ESP-IDF {p.idf_version}" if p.idf_version else ""
-    if p.use_app_version:
-        return idf
-    arduino = f"Arduino {p.arduino_version}" if p.arduino_version else "Arduino"
-    return f"{arduino} · {idf}" if idf else arduino
+    """The Framework column (core.versions.framework_text)."""
+    return framework_text(version)
 
 
 def changes(version: Version, previous: Version | None) -> str:
-    """Entries whose content differs from the previous version (by name, also added or
-    removed ones; an added entry of the same kind and address as a removed one is shown
-    as "old -> new" with an arrow), then "flash settings" when chip, flash, reset or stub
-    differ; "" for the first version."""
-    if previous is None:
-        return ""
-    now = {e.name: e.sha256 for e in version.entries}
-    before = {e.name: e.sha256 for e in previous.entries}
-    removed = [e for e in previous.entries if e.name not in now]
-    renamed: dict[str, str] = {}
-    for entry in version.entries:
-        if entry.name in before:
-            continue
-        old = next((r for r in removed if (r.kind, r.address) == (entry.kind, entry.address)), None)
-        if old is not None:
-            removed.remove(old)
-            renamed[entry.name] = old.name
-    names = [
-        f"{renamed[n]} \u2192 {n}" if n in renamed else n for n in now if before.get(n) != now[n]
-    ]
-    names += [e.name for e in removed]
-    if version.chip != previous.chip or _settings(version.params) != _settings(previous.params):
-        names.append(tr(FLASH_SETTINGS))
-    return ", ".join(names)
-
-
-def _settings(params: VersionParams) -> tuple[object, ...]:
-    return (
-        params.flash_mode,
-        params.flash_freq,
-        params.flash_size,
-        params.before,
-        params.after,
-        params.stub,
-    )
+    """The Changes column (core.versions.changes_text): a rename as "old \u2192 new", and
+    "flash settings" in the current language."""
+    return changes_text(version, previous, arrow="\u2192", flash_settings=tr(FLASH_SETTINGS))
 
 
 def flashed_tooltip(flashes: Sequence[tuple[str, str]]) -> str:

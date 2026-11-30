@@ -5,17 +5,40 @@ no migration, settings.ini read-only, logs/YYYY-MM-DD.cli.log)."""
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from embr.app.context import AppContext, open_context
+from embr.app.library import Library
+from embr.app.tracking import Tracker
+from embr.app.versions import BuildVersions
 from embr.cli.output import CliError, posix
 from embr.core.storage import paths as storage_paths
 from embr.core.storage.database import DamagedDatabaseError, SchemaMismatchError
 from embr.core.storage.paths import AppPaths, cli_temp, is_writable, prepare
 
 
+@dataclass(frozen=True)
+class Data:
+    """The data of one command: the tracker never writes firmware files (persist=False)."""
+
+    context: AppContext
+    tracker: Tracker
+    library: Library
+    versions: BuildVersions
+
+
 def data_paths() -> AppPaths:
     """The Embr folder this command line belongs to (next to the executable when frozen)."""
     return AppPaths(storage_paths.default_root())
+
+
+@contextmanager
+def data(paths: AppPaths | None = None) -> Generator[Data]:
+    """opened() with the tracker, library and build versions the commands use."""
+    with opened(paths or data_paths()) as context:
+        tracker = Tracker(context, persist=False)
+        versions = BuildVersions(context, tracker)
+        yield Data(context, tracker, Library(context, tracker, versions), versions)
 
 
 @contextmanager
