@@ -55,6 +55,14 @@ HINT_QUICK_JTAG = N_(
 )
 
 
+def port_busy_hint(port: str) -> str:
+    """The hint when a job could not start: another Embr process has the port."""
+    return N_(
+        f"{port} is in use by another Embr process (for example the CLI). "
+        "Try again when it has finished."
+    )
+
+
 class ConnectionPresenter:
     """Keeps the right panel and the command bar in step with the selection, the port
     and the last job."""
@@ -116,6 +124,9 @@ class ConnectionPresenter:
         Quick flash on and a firmware selected: why it still needs Connect &
         identify, or how the connection enters download mode, and a warning when the whole
         flash would be erased without a prior Connect & identify."""
+        busy = self._window.jobs.busy_port
+        if busy is not None and port is not None and port.device == busy:
+            return port_busy_hint(busy), "warn"
         outcome = self._window.jobs.last_outcome
         if outcome is not None and outcome.result == RecordResult.OK:
             if outcome.kind == JobKind.FLASH and outcome.native_usb:

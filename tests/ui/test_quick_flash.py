@@ -768,6 +768,19 @@ def test_a_port_another_process_uses_is_reported(
                 window.jobs.identify()
             else:
                 window.jobs.flash_or_cancel()
-        assert BUSY_TEXT[language] in window.log_panel.log.toPlainText()
+        # the hint above Flash says why; the log only notes it, in English
+        hint = window.connection.hint
+        assert (hint.isVisibleTo(window), hint.text()) == (True, BUSY_TEXT[language])
+        log = window.log_panel.log.toPlainText()
+        assert "COM7 is in use by another Embr process" in log
+        assert zh_cn.TEXT[BUSY_KEY].format("COM7") not in log
         assert not window.ops.busy
         assert window.context.history.query() == []
+        # another port: not about it; the next attempt on COM7 clears it
+        _port(window, JTAG)
+        assert hint.text() != BUSY_TEXT[language]
+        _port(window, UART)
+        assert hint.text() == BUSY_TEXT[language]
+        window.jobs.busy_port = None  # as a new job does
+        window.right_panel.refresh()
+        assert hint.text() != BUSY_TEXT[language]

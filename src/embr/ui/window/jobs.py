@@ -63,15 +63,6 @@ def _now() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
-def port_busy_text(exc: PortBusyError) -> str:
-    """The job was not started: another Embr process has the port."""
-    port = exc.device
-    return tr(
-        f"{port} is in use by another Embr process (for example the CLI). "
-        "Try again when it has finished."
-    )
-
-
 def _port_unavailable(message: str) -> bool:
     """The job could not open its port: in use by another program, or gone."""
     text = message.lower()
@@ -88,6 +79,9 @@ class JobController:
         self.last_outcome: JobOutcome | None = None
         """The last job's outcome; the hint above Flash describes it until the selection or the
         port changes."""
+        self.busy_port: str | None = None
+        """The port the last job could not start on because another Embr process had it; the
+        hint above Flash says so while that port is selected, until the next job starts."""
         self.signals.job_event.connect(self._event)
         self.signals.log_batch.connect(self._logs)
         self.signals.progress.connect(self._progress)
@@ -98,6 +92,7 @@ class JobController:
         if port is None or self._window.ops.busy:
             return
         self.last_outcome = None
+        self.busy_port = None
         self._window.log_panel.clear_log()
         self._window.log_panel.log_lines(
             [("dim", f"# job identify · port {port.device} · {_now()}")]
@@ -105,7 +100,7 @@ class JobController:
         try:
             self._window.ops.identify(port, self.signals)
         except PortBusyError as exc:
-            self._window.note("warning", port_busy_text(exc))
+            self._port_busy(exc)
             return
         except (BusyError, OSError) as exc:
             self._window.note("error", f"[identify] {exc}")
@@ -126,6 +121,7 @@ class JobController:
         firmware = self._window.library.firmware(firmware_id)
         version = self._window.viewing_version()
         self.last_outcome = None
+        self.busy_port = None
         self._window.log_panel.clear_log()
         name = f"{firmware.name} #{version.seq}" if version else firmware.name
         self._window.log_panel.log_lines(
@@ -155,7 +151,7 @@ class JobController:
                 self._window.recheck.request(SETTLE_RECHECK_MS, settle=True)
             return
         except PortBusyError as exc:
-            self._window.note("warning", port_busy_text(exc))
+            self._port_busy(exc)
             return
         except (PlanError, BusyError, OSError, ValueError, KeyError) as exc:
             self._window.note("error", f"[flash] {exc}")
@@ -167,6 +163,12 @@ class JobController:
         self._window.connection.show_progress(0, N_("Connecting…"))
         self._window.refresh_tree()
         self._window.refresh_workspace()
+
+    def _port_busy(self, exc: PortBusyError) -> None:
+        """No job started: the hint above Flash explains it; the log only notes it."""
+        self.busy_port = exc.device
+        self._window.note("dim", f"[job] not started: {exc}")
+        self._window.right_panel.refresh()
 
     def flash_shortcut(self) -> None:
         if not self._window.ops.busy and self._window.connection.flash.isEnabled():
@@ -305,6 +307,7 @@ class JobController:
             settings.set(ui_settings.UI_SECTION, READ_FOLDER, str(request.output.parent))
             settings.save()
         self.last_outcome = None
+        self.busy_port = None
         self._window.log_panel.clear_log()
         self._window.log_panel.log_lines(
             [("dim", f"# job {kind.value} · {port_text(port)} · {_now()}")]
@@ -325,7 +328,7 @@ class JobController:
                     import_firmware=request.import_firmware,
                 )
         except PortBusyError as exc:
-            self._window.note("warning", port_busy_text(exc))
+            self._port_busy(exc)
             return
         except (BusyError, OSError, ValueError) as exc:
             self._window.note("error", f"[{kind.value}] {exc}")
