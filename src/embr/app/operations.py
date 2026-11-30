@@ -59,6 +59,8 @@ from embr.core.logs import LogSegment
 from embr.core.serial import PortInfo, baud_adjustable, remember_baud
 from embr.core.storage.atomic import write_whole
 from embr.core.storage.ids import new_id
+from embr.core.storage.lock import FileLock
+from embr.core.storage.paths import port_lock_path
 
 SAVE_FAILED = "could not save to"
 """Start of JobOutcome.message when a finished read could not be written to its file."""
@@ -75,6 +77,16 @@ class JobKind(StrEnum):
 
 class BusyError(RuntimeError):
     """A job is already running; one board, one job at a time."""
+
+
+class PortBusyError(BusyError):
+    """Another Embr process (the GUI or the command line, same Embr folder) runs a job on
+    this serial port: its port lock (storage.paths.port_lock_path) is held. Raised before
+    anything starts: no worker, no log segment, no record."""
+
+    def __init__(self, device: str) -> None:
+        super().__init__(f"{device} is in use by another Embr process")
+        self.device = device
 
 
 @dataclass(frozen=True)
@@ -131,6 +143,8 @@ class _Job:
     segment: LogSegment
     segment_id: str
     start: datetime.datetime
+    port_lock: FileLock
+    """Held from before the log segment opens until the job ends, however it ends."""
     firmware: Firmware | None = None
     plan: FlashPlan | None = None
     version_id: str | None = None
@@ -153,6 +167,11 @@ class _Job:
 
 
 class Operations:
+    """Identify, flash, erase and read jobs, one at a time. Each job holds the port lock of
+    its serial port from start to end, so another Embr process (the GUI or the command
+    line) cannot run a job on the same port meanwhile: every job start raises
+    PortBusyError, a BusyError, when that lock is taken."""
+
     def __init__(
         self,
         context: AppContext,
@@ -189,8 +208,8 @@ class Operations:
         self._ensure_idle()
         segment_id = new_id()
         start = self._clock()
-        segment = self._ctx.logs.open_segment(segment_id, JobKind.IDENTIFY, port=port.device)
-        job = _Job(JobKind.IDENTIFY, listener, port, segment, segment_id, start)
+        lock, segment = self._open_job(port, segment_id, JobKind.IDENTIFY)
+        job = _Job(JobKind.IDENTIFY, listener, port, segment, segment_id, start, lock)
         self._run(job, build_identify_plan(port.device, port.connection))
 
     def flash(
@@ -251,15 +270,15 @@ class Operations:
         plan = assemble_plan(self._ctx, firmware, port, baud, chip=chip, revision=revision)
         record_id = new_id()
         start = self._clock()
-        segment = self._ctx.logs.open_segment(
+        lock, segment = self._open_job(
+            port,
             record_id,
             JobKind.FLASH,
-            port=port.device,
             project_name=self._project_name(firmware.project_id),
             firmware_name=firmware.name,
         )
         segment.write(f"$ {command_line(plan)}")
-        job = _Job(JobKind.FLASH, listener, port, segment, record_id, start, firmware, plan)
+        job = _Job(JobKind.FLASH, listener, port, segment, record_id, start, lock, firmware, plan)
         job.version_id = version_id
         job.kinds = {(e.address, e.name): str(e.kind) for e in enabled if e.address is not None}
         self._run(job, plan)
@@ -332,6 +351,22 @@ class Operations:
         if self._job is not None:
             raise BusyError("a job is already running")
 
+    def _open_job(
+        self, port: PortInfo, segment_id: str, kind: JobKind, **header: str
+    ) -> tuple[FileLock, LogSegment]:
+        """Take the port lock of `port` without waiting, then open the job's log segment.
+        PortBusyError (nothing opened) when another process holds the lock; the lock is
+        released again if the segment cannot be opened."""
+        lock = FileLock(port_lock_path(self._ctx.paths, port.device))
+        if not lock.acquire():
+            raise PortBusyError(port.device)
+        try:
+            segment = self._ctx.logs.open_segment(segment_id, kind, port=port.device, **header)
+        except BaseException:
+            lock.release()
+            raise
+        return lock, segment
+
     def _run(self, job: _Job, task: Task) -> None:
         self._job = job
         try:
@@ -339,8 +374,11 @@ class Operations:
                 task, lambda event: self._dispatch(lambda: self._handle(job, event))
             )
         except BaseException:
-            job.segment.close()
-            self._job = None
+            try:
+                job.segment.close()
+            finally:
+                job.port_lock.release()
+                self._job = None
             raise
         if job.cancel_requested:  # cancel() came before the handle existed
             job.handle.cancel()
@@ -415,6 +453,7 @@ class Operations:
                 mac = job.info.mac
                 attempt("board log", lambda: self._ctx.logs.copy_to_board(job.segment, mac))
         finally:
+            job.port_lock.release()  # the worker has ended: the port is free
             self._job = None
             job.listener.on_finished(
                 JobOutcome(
@@ -465,9 +504,9 @@ class Operations:
     ) -> None:
         record_id = record_id or new_id()
         start = self._clock()
-        segment = self._ctx.logs.open_segment(record_id, kind, port=port.device)
+        lock, segment = self._open_job(port, record_id, kind)
         segment.write(f"$ {command_line(plan)}")
-        job = _Job(kind, listener, port, segment, record_id, start, other=plan, target=target)
+        job = _Job(kind, listener, port, segment, record_id, start, lock, other=plan, target=target)
         job.output, job.import_firmware = output, import_firmware
         self._run(job, plan)
 

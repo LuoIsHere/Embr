@@ -16,6 +16,7 @@ from embr.app.operations import (
     JobKind,
     JobOutcome,
     JobProgress,
+    PortBusyError,
 )
 from embr.app.tracking import BuildChangedError
 from embr.core.flasher.checks import CheckLevel
@@ -62,6 +63,15 @@ def _now() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
+def port_busy_text(exc: PortBusyError) -> str:
+    """The job was not started: another Embr process has the port."""
+    port = exc.device
+    return tr(
+        f"{port} is in use by another Embr process (for example the CLI). "
+        "Try again when it has finished."
+    )
+
+
 def _port_unavailable(message: str) -> bool:
     """The job could not open its port: in use by another program, or gone."""
     text = message.lower()
@@ -94,6 +104,9 @@ class JobController:
         )
         try:
             self._window.ops.identify(port, self.signals)
+        except PortBusyError as exc:
+            self._window.note("warning", port_busy_text(exc))
+            return
         except (BusyError, OSError) as exc:
             self._window.note("error", f"[identify] {exc}")
             return
@@ -140,6 +153,9 @@ class JobController:
             self._window.changed()
             if exc.building:
                 self._window.recheck.request(SETTLE_RECHECK_MS, settle=True)
+            return
+        except PortBusyError as exc:
+            self._window.note("warning", port_busy_text(exc))
             return
         except (PlanError, BusyError, OSError, ValueError, KeyError) as exc:
             self._window.note("error", f"[flash] {exc}")
@@ -308,6 +324,9 @@ class JobController:
                     output=request.output,
                     import_firmware=request.import_firmware,
                 )
+        except PortBusyError as exc:
+            self._window.note("warning", port_busy_text(exc))
+            return
         except (BusyError, OSError, ValueError) as exc:
             self._window.note("error", f"[{kind.value}] {exc}")
             return

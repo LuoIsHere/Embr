@@ -5,6 +5,7 @@ The fake worker is `python -c` printing protocol lines, started through the real
 does on the main thread; every wait has a timeout.
 """
 
+import dataclasses
 import datetime
 import hashlib
 import queue
@@ -34,7 +35,14 @@ from embr.app.context import AppContext
 from embr.app.flashplan import PlanError
 from embr.app.identify import IdentifyMemory
 from embr.app.library import Library
-from embr.app.operations import BusyError, JobKind, JobOutcome, JobProgress, Operations
+from embr.app.operations import (
+    BusyError,
+    JobKind,
+    JobOutcome,
+    JobProgress,
+    Operations,
+    PortBusyError,
+)
 from embr.app.tracking import BuildChangedError, Tracker
 from embr.app.versions import BuildVersions
 from embr.core.firmware.kinds import EntryKind
@@ -57,6 +65,8 @@ from embr.core.flasher.protocol import (
 from embr.core.history import Operation, RecordResult
 from embr.core.logs import BOARDS_FOLDER, HEADER_PREFIX
 from embr.core.serial import BAUD_SECTION, PortInfo
+from embr.core.storage.lock import FileLock, is_locked
+from embr.core.storage.paths import port_lock_path
 from embr.core.storage.settings import Settings
 from embr.core.versions import Origin, Version
 
@@ -269,6 +279,78 @@ def test_second_job_is_busy_and_cancel_records_cancelled(
     (record,) = context.history.query()
     assert record.result == RecordResult.CANCELLED
     assert len(setup.worker.tasks) == 1
+
+
+def test_no_job_starts_on_a_port_another_process_uses(
+    library: Library, context: AppContext
+) -> None:
+    firmware = fixed_firmware(library, HELLO)
+    setup = Setup(context, FakeWorker(FLASH_OK))
+    starts: dict[str, Callable[[], None]] = {
+        "identify": lambda: setup.ops.identify(BRIDGE, setup.recorder),
+        "flash": lambda: setup.ops.flash(firmware.id, BRIDGE, None, setup.recorder),
+        "erase": lambda: setup.ops.erase(BRIDGE, setup.recorder),
+        "read": lambda: setup.ops.read_flash(BRIDGE, None, setup.recorder),
+    }
+    # FileLock refuses a second holder in the same process too: stands in for the GUI or
+    # the command line running a job on COM3
+    with FileLock(port_lock_path(context.paths, "COM3")) as held:
+        assert held
+        for name, start in starts.items():
+            with pytest.raises(PortBusyError) as raised:
+                start()
+            assert raised.value.device == "COM3", name
+            assert isinstance(raised.value, BusyError)
+            assert not setup.ops.busy
+    assert setup.worker.tasks == []
+    assert context.history.query() == []
+    assert not list(context.paths.logs.glob("*.log"))  # no log segment either
+
+
+@pytest.mark.parametrize("ending", ["ok", "error", "cancel", "start fails"])
+def test_the_port_lock_is_released_however_the_job_ends(context: AppContext, ending: str) -> None:
+    events = {
+        "ok": [INFO, ResultEvent(ResultStatus.OK, "identified")],
+        "error": [ErrorEvent("no serial data", "trace")],
+    }
+    worker = FakeWorker(events.get(ending, ()), sleep=60 if ending == "cancel" else 0)
+    setup = Setup(context, worker)
+    lock_path = port_lock_path(context.paths, BRIDGE.device)
+    if ending == "start fails":
+
+        def broken(task: Task, on_event: Callable[[Event], None]) -> runner.JobHandle:
+            raise OSError("cannot start the worker")
+
+        setup.ops = Operations(context, setup.memory, setup.pump.dispatch, start_job=broken)
+        with pytest.raises(OSError):
+            setup.ops.identify(BRIDGE, setup.recorder)
+    else:
+        setup.ops.identify(BRIDGE, setup.recorder)
+        assert is_locked(lock_path)  # held for the whole job
+        if ending == "cancel":
+            setup.ops.cancel()
+        setup.pump.until_finished(setup.recorder)
+    assert not setup.ops.busy
+    assert not is_locked(lock_path)
+
+
+def test_jobs_on_two_ports_run_at_once(context: AppContext) -> None:
+    other = dataclasses.replace(BRIDGE, device="COM250")
+    first, second = (Setup(context, FakeWorker(sleep=60)) for _ in range(2))
+    first.ops.identify(BRIDGE, first.recorder)
+    try:
+        second.ops.identify(other, second.recorder)
+        try:
+            assert first.ops.busy and second.ops.busy
+            with pytest.raises(PortBusyError):  # the same port stays one job at a time
+                Setup(context, FakeWorker()).ops.identify(BRIDGE, Recorder())
+        finally:
+            second.ops.cancel()
+        second.pump.until_finished(second.recorder)
+    finally:
+        first.ops.cancel()
+    first.pump.until_finished(first.recorder)
+    assert not is_locked(port_lock_path(context.paths, "COM250"))
 
 
 def test_progress_is_weighted_by_entry_count(library: Library, context: AppContext) -> None:

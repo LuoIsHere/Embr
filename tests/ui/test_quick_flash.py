@@ -25,8 +25,9 @@ from embr.core.flasher.checks import SecurityState
 from embr.core.flasher.protocol import InfoEvent
 from embr.core.history import RecordResult
 from embr.core.serial import ConnectionType, PortInfo
-from embr.core.storage.paths import AppPaths, prepare
-from embr.i18n import Language, current, set_language, tr
+from embr.core.storage.lock import FileLock
+from embr.core.storage.paths import AppPaths, port_lock_path, prepare
+from embr.i18n import Language, current, set_language, tr, zh_cn
 from embr.ui.connection import ERASE_TIP, QUICK_TIP
 from embr.ui.window import (
     HINT_DOWNLOAD_MODE,
@@ -738,3 +739,35 @@ def test_the_help_mark_explains_at_once(
     QTest.mouseMove(window.connection, QPoint(2, 2))
     QTest.qWait(500)  # a tooltip asked to hide fades out after a short delay
     assert not QToolTip.isVisible()
+
+
+# ---- a port another Embr process uses ----------------------------------------------------
+
+BUSY_KEY = (
+    "{0} is in use by another Embr process (for example the CLI). Try again when it has finished."
+)
+BUSY_TEXT = {
+    Language.ENGLISH: BUSY_KEY.format("COM7"),
+    Language.ZH_CN: zh_cn.TEXT[BUSY_KEY].format("COM7"),
+}
+
+
+@pytest.mark.parametrize("language", [Language.ENGLISH, Language.ZH_CN], ids=["en", "zh_CN"])
+@pytest.mark.parametrize("job", ["identify", "flash"])
+def test_a_port_another_process_uses_is_reported(
+    qapp: QCoreApplication, tmp_path: Path, language: Language, job: str
+) -> None:
+    paths = AppPaths(tmp_path / "Embr")
+    with _open(paths, language) as window:
+        _single(window, tmp_path)
+        _port(window, UART)
+        # FileLock refuses a second holder in the same process too: stands in for the CLI
+        with FileLock(port_lock_path(paths, UART.device)) as held:
+            assert held
+            if job == "identify":
+                window.jobs.identify()
+            else:
+                window.jobs.flash_or_cancel()
+        assert BUSY_TEXT[language] in window.log_panel.log.toPlainText()
+        assert not window.ops.busy
+        assert window.context.history.query() == []

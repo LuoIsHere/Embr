@@ -509,6 +509,9 @@ TEXT: dict[str, str] = {
     "Delete": "删除",
     "(select a firmware to see its command)": "（选择固件后显示其命令）",
     "Connecting…": "正在连接…",
+    "{0} is in use by another Embr process (for example the CLI). Try again when it has finished.": (
+        "{0} 正被另一个 Embr 进程（例如 CLI）使用，请在其结束后重试。"
+    ),
     "0x{0} already in flash, skipped": "0x{0} 已在 flash 中，跳过",
     "Reading from 0x{0}": "正在从 0x{0} 读取",
     "Writing 0x{0} {1} ({2}/{3})": "正在写入 0x{0} {1}（{2}/{3}）",
