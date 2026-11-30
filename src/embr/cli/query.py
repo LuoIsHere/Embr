@@ -35,7 +35,7 @@ def add(command: AddCommand) -> None:
     listing = command("list", "projects, groups and firmware")
     listing.add_argument("--project", metavar="P", help="only this project (name or ID)")
     listing.set_defaults(run=run_list)
-    show = command("show", "a firmware's entries, addresses and settings, as stored")
+    show = command("show", "a firmware's entries, addresses and settings (of the build now)")
     add_target(show)
     show.set_defaults(run=run_show)
     check = command("check", "check the build of a firmware again: state and changes")

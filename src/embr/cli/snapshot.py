@@ -1,0 +1,65 @@
+"""`snapshot`: back up the current build of a tracking firmware as a version (origin "cli"),
+as Back up this build does; nothing new when the content is the same as the latest
+version. Without questions and safe to repeat, so it can run after every build."""
+
+import argparse
+
+from embr.app.flashplan import PlanError
+from embr.app.tracking import BuildChangedError
+from embr.app.versions import BackupAbandonedError
+from embr.cli import session
+from embr.cli.output import AddCommand, CliError, Output
+from embr.cli.query import version_json
+from embr.cli.select import add_target, brief, refuse_unflashable, target
+from embr.core.versions import Origin
+
+
+def add(command: AddCommand) -> None:
+    snapshot = command(
+        "snapshot", "back up the current build as a version; same content: nothing new"
+    )
+    add_target(snapshot)
+    snapshot.add_argument("--note", default="", metavar="TEXT", help="the version's note")
+    snapshot.add_argument("--pin", action="store_true", help="pin the version")
+    snapshot.set_defaults(run=run_snapshot)
+
+
+def run_snapshot(options: argparse.Namespace, out: Output) -> int:
+    with session.data() as data:
+        firmware = target(options, data)
+        if not firmware.source.tracking:
+            raise CliError(
+                "usage",
+                f"{firmware.name} does not follow a build; only such firmware has versions.",
+                status="usage",
+            )
+        refuse_unflashable(data.tracker.check(firmware.id))
+        store = data.context.versions
+        before = store.latest(firmware.id)
+        try:
+            version = data.versions.backup(firmware.id, origin=Origin.CLI, note=options.note)
+        except BuildChangedError as exc:
+            raise CliError("not_flashable", str(exc), status="refused", state="building") from exc
+        except BackupAbandonedError as exc:
+            raise CliError("backup_abandoned", str(exc)) from exc
+        except PlanError as exc:  # its state changed since the check above
+            raise CliError("not_flashable", str(exc), status="refused", state=None) from exc
+        created = before is None or version.id != before.id
+        if options.pin and not version.pinned:
+            store.set_pinned(version.id, True)
+            version = store.get(version.id) or version
+        versions = store.for_firmware(firmware.id)
+        index = next(i for i, v in enumerate(versions) if v.id == version.id)
+        previous = versions[index + 1] if index + 1 < len(versions) else None
+        flashes = store.flash_counts(firmware.id).get(version.id, [])
+        result = {
+            **brief(data.library, firmware),
+            "created": created,
+            "version": version_json(version, previous, flashes),
+        }
+        text = (
+            f"Backed up {firmware.name} as #{version.seq} {version.name}"
+            if created
+            else f"Unchanged: the current build matches #{version.seq} {version.name}"
+        )
+        return out.result(result, text)

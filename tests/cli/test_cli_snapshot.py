@@ -1,0 +1,101 @@
+"""embr-cli snapshot: a version of the current build (origin "cli"), nothing new for the same
+content, refusals; and two command lines backing up the same firmware at once."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from cli_testkit import Ran, app_moved, gui_data, idf_copy, rebuilt
+
+from embr.app import versions as app_versions
+from embr.app.context import open_context
+from embr.app.tracking import Tracker
+from embr.app.versions import BuildVersions, Prepared
+from embr.core.storage.paths import AppPaths
+from embr.core.versions import Origin
+
+
+@pytest.fixture(autouse=True)
+def no_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    def read_state(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(app_versions.vcs, "read_state", read_state)
+
+
+@pytest.fixture
+def build(tmp_path: Path) -> Path:
+    return idf_copy(tmp_path / "hello")
+
+
+@pytest.fixture
+def hello(root: AppPaths, build: Path) -> str:
+    with gui_data(root) as gui:
+        return gui.library.import_idf(build, name="hello").id
+
+
+def test_a_version_of_the_current_build(
+    run: Callable[..., Ran], root: AppPaths, build: Path, hello: str
+) -> None:
+    toml = (root.firmwares / f"{hello}.toml").read_bytes()
+    ran = run("snapshot", "hello", "--note", "after build 12")
+    assert (ran.code, ran.out) == (0, "Backed up hello as #1 1\n")  # named after PROJECT_VER
+    again = run("snapshot", "hello", "--json")
+    assert again.code == 0
+    data = again.json["data"]
+    assert data["created"] is False
+    assert (data["version"]["seq"], data["version"]["note"]) == (1, "after build 12")
+    assert run("snapshot", "hello").out == "Unchanged: the current build matches #1 1\n"
+
+    rebuilt(build)
+    second = run("snapshot", "--build-dir", str(build), "--pin", "--json").json["data"]
+    assert second["created"] is True
+    version = second["version"]
+    assert (version["seq"], version["origin"], version["pinned"]) == (2, "CLI", True)
+    assert version["changes"] == "hello_esp32s3.bin"
+    assert (root.firmwares / f"{hello}.toml").read_bytes() == toml  # followed in memory only
+
+
+def test_a_build_that_needs_confirming_is_refused(
+    run: Callable[..., Ran], root: AppPaths, build: Path, hello: str
+) -> None:
+    app_moved(build, 0x20000)
+    ran = run("snapshot", "hello", "--json")
+    assert (ran.code, ran.json["status"], ran.json["error"]["code"]) == (
+        3,
+        "refused",
+        "needs_confirmation",
+    )
+    with gui_data(root) as gui:
+        assert gui.context.versions.for_firmware(hello) == []
+
+
+def test_a_fixed_firmware_has_no_versions(run: Callable[..., Ran], root: AppPaths) -> None:
+    with gui_data(root) as gui:
+        gui.library.create_firmware("loose")
+    ran = run("snapshot", "loose", "--json")
+    assert (ran.code, ran.json["error"]["code"]) == (2, "usage")
+
+
+def test_two_command_lines_at_once_get_numbers_of_their_own(
+    root: AppPaths, build: Path, hello: str
+) -> None:
+    """Both see no version yet, both copy, then both write: the counter in the database
+    transaction gives each its own number."""
+    first, second = open_context(root, cli=True), open_context(root, cli=True)
+    try:
+        backups = [BuildVersions(c, Tracker(c, persist=False)) for c in (first, second)]
+        prepared: list[Prepared] = []
+        for backup in backups:
+            ready = backup.prepare(hello)
+            assert isinstance(ready, Prepared)  # no version yet, for either of them
+            prepared.append(ready)
+        copied = [b.copy(p) for b, p in zip(backups, prepared, strict=True)]
+        made = [
+            b.commit(p, c, origin=Origin.CLI)
+            for b, p, c in zip(backups, prepared, copied, strict=True)
+        ]
+    finally:
+        first.close()
+        second.close()
+    assert sorted(v.seq for v in made) == [1, 2]
