@@ -14,6 +14,7 @@ from embr.app.flashplan import PlanError
 from embr.app.tracking import BuildChangedError, TrackStatus
 from embr.app.versions import BackupAbandonedError, Copied, Prepared
 from embr.core.versions import Origin, Version
+from embr.ui.window.actions import note_pruned
 
 if TYPE_CHECKING:
     from embr.ui.window.main import EmbrWindow
@@ -92,4 +93,5 @@ class AutoBackup:
             w.note("warning", f"[version] {name}: automatic backup skipped, {exc}")
             return
         w.note("dim", f"[version] {name}: backed up automatically as #{version.seq}")
+        note_pruned(w, name, versions.prune(version.firmware_id))
         w.changed()

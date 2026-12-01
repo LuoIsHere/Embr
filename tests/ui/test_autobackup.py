@@ -201,3 +201,18 @@ def test_auto_texts_in_chinese() -> None:
         assert tr(AUTO_TIP).startswith("备份 Embr 检查到的每个新构建。")
     finally:
         set_language(Language.ENGLISH)
+
+
+def test_the_clean_up_after_an_automatic_backup_is_logged(
+    window: EmbrWindow, tmp_path: Path
+) -> None:
+    firmware_id, app = _tracked(window, tmp_path)
+    window.context.settings.set("versions", "keep_auto", "1")
+    _copy_at_once(window)
+    window.select_firmware(firmware_id)
+    _settle()
+    _rebuilt(window, firmware_id, app)
+    window.recheck.check_selected()
+    _settle()
+    assert [v.seq for v in window.context.versions.for_firmware(firmware_id)] == [2]
+    assert "1 older automatic version removed" in _log(window)

@@ -41,6 +41,8 @@ from embr.core.firmware.image_header import read_image_header
 from embr.core.firmware.kinds import EntryKind
 from embr.core.firmware.model import Source
 from embr.core.firmware.tracking import BLANK_NAME, ResolveState, digest
+from embr.core.history import FlashRecord, Operation, RecordResult
+from embr.core.storage.ids import new_id
 from embr.core.vcs import GitState
 from embr.core.versions import Origin, Version, elf_entry, flash_entries, minute
 
@@ -754,3 +756,95 @@ def test_wants_auto(context: AppContext, tmp_path: Path, no_git: list[Path]) -> 
 
     fixed = rig.library.create_firmware("fixed")
     assert not versions.wants_auto(rig.tracker.check(fixed.id))
+
+
+# --- automatic clean-up -------------------------------------------------------------------
+
+
+def _auto(rig: Rig, origin: Origin = Origin.AUTO) -> Version:
+    """A new build backed up as `origin`, with the clean-up afterwards."""
+    flip_last_byte(rig.app)
+    rig.clock.advance(60)
+    version = rig.versions.backup(rig.firmware_id, origin=origin)
+    rig.versions.prune(rig.firmware_id)
+    return version
+
+
+def _keep(context: AppContext, count: int) -> None:
+    context.settings.set("versions", "keep_auto", str(count))
+
+
+def _seqs(context: AppContext, rig: Rig) -> list[int]:
+    return [v.seq for v in context.versions.for_firmware(rig.firmware_id)]
+
+
+def test_only_the_latest_automatic_and_cli_versions_are_kept(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    _keep(context, 2)
+    manual = _backup(rig)  # #1, never removed by the clean-up
+    _auto(rig)  # #2
+    _auto(rig, Origin.CLI)  # #3
+    assert _seqs(context, rig) == [3, 2, 1]
+    _auto(rig)  # #4: #2 goes
+    assert _seqs(context, rig) == [4, 3, 1]
+    assert rig.versions.prune(rig.firmware_id) == []
+
+    _keep(context, 1)  # read each time
+    removed = rig.versions.prune(rig.firmware_id)
+    assert [v.seq for v in removed] == [3]
+    assert _seqs(context, rig) == [4, manual.seq]
+
+
+def _pin(context: AppContext, version: Version) -> None:
+    context.versions.set_pinned(version.id, True)
+
+
+def _rename(context: AppContext, version: Version) -> None:
+    context.versions.rename(version.id, "kept by hand")
+
+
+def _note(context: AppContext, version: Version) -> None:
+    context.versions.set_note(version.id, "works with board rev B")
+
+
+def _flashed(context: AppContext, version: Version) -> None:
+    context.history.add(
+        FlashRecord(
+            id=new_id(),
+            operation=Operation.FLASH,
+            timestamp="2026-11-26T12:00:00",
+            result=RecordResult.OK,
+            firmware_id=version.firmware_id,
+            mac="aa:bb:cc:dd:ee:ff",
+            version_id=version.id,
+        )
+    )
+
+
+@pytest.mark.parametrize("exempt", [_pin, _rename, _note, _flashed])
+def test_exempt_versions_are_kept_and_take_no_place(
+    context: AppContext, tmp_path: Path, no_git: list[Path], exempt: Any
+) -> None:
+    rig = _rig(context, tmp_path)
+    _keep(context, 1)
+    first = _auto(rig)
+    exempt(context, first)
+    second = _auto(rig)
+    assert _seqs(context, rig) == [second.seq, first.seq]  # #1 does not count
+    third = _auto(rig)
+    assert _seqs(context, rig) == [third.seq, first.seq]
+
+
+def test_the_clean_up_reclaims_only_files_no_one_else_uses(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    _keep(context, 1)
+    first = _auto(rig)
+    app = next(e for e in first.entries if e.name == rig.app.name)
+    shared = [e.sha256 for e in first.entries if e.name != rig.app.name]
+    _auto(rig)
+    assert not context.archive.has(app.sha256)  # only #1 used this app image
+    assert all(context.archive.has(sha) for sha in shared)  # #2 uses the rest

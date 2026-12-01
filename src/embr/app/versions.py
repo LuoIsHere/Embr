@@ -13,6 +13,11 @@ an entry of kind ELF_KIND after the flash entries. It is not part of the digest,
 that differs only in its ELF is no new version; it is never flashed, merged or saved as a
 firmware entry. A missing or unreadable ELF is skipped and the version made without it.
 
+Automatic clean-up: after every version created, prune() keeps the latest keep_auto
+automatic and CLI versions of the firmware that are not exempt (pinned, renamed, with a
+note, or flashed) and deletes the older ones; exempt and manual versions never count
+and are never deleted by it.
+
 Files: a version's files are stored with Archive.store()/register(), without a name record.
 Deleting versions removes exactly the files that only they used: files still referred to by
 a firmware entry or another version stay, and no other unreferenced file is touched (that
@@ -55,6 +60,8 @@ from embr.core.versions import (
     VersionParams,
     elf_entry,
     flash_entries,
+    is_renamed,
+    keep_auto,
 )
 from embr.i18n import N_
 
@@ -329,6 +336,27 @@ class BuildVersions:
         with self._ctx.database:
             used = self._ctx.versions.delete(version_ids)
         self._reclaim(used)
+
+    def prune(self, firmware_id: str) -> list[Version]:
+        """The automatic clean-up, run after a version of the firmware was created: of its
+        automatic and CLI versions that are not pinned, renamed, noted or flashed, all but
+        the latest keep_auto (settings.ini [versions]) are deleted as delete() deletes.
+        Returns the deleted versions, newest first."""
+        store = self._ctx.versions
+        flashed = store.flash_counts(firmware_id)
+        removable = [
+            v
+            for v in store.for_firmware(firmware_id)  # newest first
+            if v.origin in (Origin.AUTO, Origin.CLI)
+            and not v.pinned
+            and not v.note
+            and not is_renamed(v)
+            and v.id not in flashed
+        ]
+        older = removable[keep_auto(self._ctx.settings) :]
+        if older:
+            self.delete(v.id for v in older)
+        return older
 
     def forget_firmware(self, firmware_id: str) -> None:
         """The firmware was deleted: drop all its versions and its number counter, and the

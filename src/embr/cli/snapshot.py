@@ -1,6 +1,8 @@
 """`snapshot`: back up the current build of a tracking firmware as a version (origin "cli"),
 as Back up this build does; nothing new when the content is the same as the latest
-version. Without questions and safe to repeat, so it can run after every build."""
+version. Without questions and safe to repeat, so it can run after every build. A new
+version runs the automatic clean-up (app.versions BuildVersions.prune) as in the GUI; the
+numbers it removed are "pruned" in the JSON result."""
 
 import argparse
 
@@ -45,6 +47,7 @@ def run_snapshot(options: argparse.Namespace, out: Output) -> int:
         except PlanError as exc:  # its state changed since the check above
             raise CliError("not_flashable", str(exc), status="refused", state=None) from exc
         created = before is None or version.id != before.id
+        pruned = data.versions.prune(firmware.id) if created else []
         if options.pin and not version.pinned:
             store.set_pinned(version.id, True)
             version = store.get(version.id) or version
@@ -56,6 +59,7 @@ def run_snapshot(options: argparse.Namespace, out: Output) -> int:
             **brief(data.library, firmware),
             "created": created,
             "version": version_json(version, previous, flashes),
+            "pruned": [v.seq for v in pruned],
         }
         text = (
             f"Backed up {firmware.name} as #{version.seq} {version.name}"

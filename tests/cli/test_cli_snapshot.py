@@ -134,3 +134,15 @@ def test_a_build_that_does_not_settle_is_refused(
     ran = run("snapshot", "hello", "--json")
     assert (ran.code, ran.json["error"]["code"]) == (3, "not_flashable")
     assert ran.json["error"]["state"] == "building"
+
+
+def test_a_new_version_runs_the_automatic_clean_up(
+    run: Callable[..., Ran], root: AppPaths, build: Path, hello: str
+) -> None:
+    root.settings.write_text("[versions]\nkeep_auto = 1\n", encoding="utf-8")
+    assert run("snapshot", "hello", "--json").json["data"]["pruned"] == []
+    rebuilt(build)
+    data = run("snapshot", "hello", "--json").json["data"]
+    assert (data["version"]["seq"], data["pruned"]) == (2, [1])
+    assert run("snapshot", "hello", "--json").json["data"]["pruned"] == []  # unchanged
+    assert run("snapshot", "hello").out.startswith("Unchanged: the current build matches #2 ")

@@ -148,6 +148,14 @@ def _file_name(name: str) -> str:
     return FORBIDDEN_IN_FILE_NAMES.sub("-", name).strip(" .") or "version"
 
 
+def note_pruned(window: "EmbrWindow", name: str, pruned: list[Version]) -> None:
+    """The log line of the automatic clean-up after a backup; nothing when none was removed."""
+    if pruned:
+        count = len(pruned)
+        what = "1 older automatic version" if count == 1 else f"{count} older automatic versions"
+        window.note("dim", f"[version] {name}: {what} removed")
+
+
 def _start_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="version-copy", daemon=True).start()
 
@@ -446,6 +454,7 @@ class LibraryActions:
             dialogs.notice(window, tr("Not backed up"), [html.escape(tr(str(exc)))])
             return
         window.note("ok", f"[version] {name}: backed up as #{version.seq} '{version.name}'")
+        note_pruned(window, name, versions.prune(version.firmware_id))
         window.changed()
 
     def version_action(self, name: str, version_id: str) -> None:
