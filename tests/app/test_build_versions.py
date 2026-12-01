@@ -726,3 +726,31 @@ def test_pio_keeps_the_elf_next_to_the_app(
     _with_elf(rig, rig.build / "firmware.bin")
     kept = elf_entry(_backup(rig))
     assert kept is not None and kept.name == "firmware.elf"
+
+
+# --- automatic backup ------------------------------------------------------------------
+
+
+def test_wants_auto(context: AppContext, tmp_path: Path, no_git: list[Path]) -> None:
+    rig = _rig(context, tmp_path)
+    versions = rig.versions
+
+    def wants() -> bool:
+        return versions.wants_auto(rig.tracker.check(rig.firmware_id))
+
+    assert not wants()  # off
+    rig.library.set_auto_snapshot(rig.firmware_id, True)
+    assert wants()
+    prepared = versions.prepare(rig.firmware_id)
+    assert isinstance(prepared, Prepared)
+    assert not wants()  # a backup of it is in progress
+    versions.abandon(prepared)
+    _backup(rig)
+    assert not wants()  # the latest version has this content
+    flip_last_byte(rig.app)
+    assert wants()
+    _unconfirmed(rig)
+    assert not wants()  # not flashable
+
+    fixed = rig.library.create_firmware("fixed")
+    assert not versions.wants_auto(rig.tracker.check(fixed.id))

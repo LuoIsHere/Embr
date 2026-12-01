@@ -57,6 +57,7 @@ from embr.ui.theme import Palette
 from embr.ui.widgets import label
 from embr.ui.window.actions import LibraryActions
 from embr.ui.window.appearance import Appearance
+from embr.ui.window.autobackup import AutoBackup
 from embr.ui.window.jobs import JobController
 from embr.ui.window.recheck import SETTLE_RECHECK_MS, RecheckController
 from embr.ui.window.right_panel import ConnectionPresenter
@@ -76,6 +77,7 @@ class EmbrWindow(FrameWindow):
         self.memory = IdentifyMemory()
         self.ops = Operations(context, self.memory, self._dispatcher.dispatch, tracker=tracker)
         self.recheck = RecheckController(self)
+        self.autobackup = AutoBackup(self)
         self._shown: tuple[str, ResolveState, str] | None = None
         """Firmware id, state and digest the workspace shows (flash compares the digest)."""
         self._viewing: str | None = None
@@ -601,6 +603,7 @@ class EmbrWindow(FrameWindow):
         self.firmware_view.show_firmware(status, viewed)
         self._shown = (status.firmware_id, status.state, status.digest)
         self._log_renames(status)
+        self.autobackup.after_check(status)
         if status.state == ResolveState.BUILDING:
             self.recheck.request(SETTLE_RECHECK_MS, settle=True)
 

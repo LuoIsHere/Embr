@@ -214,6 +214,7 @@ class RecheckController:
         except KeyError:
             self.schedule.forget(firmware_id)
             return
+        w.autobackup.after_check(status)
         selected = firmware_id == w.selected_firmware_id()
         if selected:
             self._last = self.clock()

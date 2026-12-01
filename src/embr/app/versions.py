@@ -300,6 +300,23 @@ class BuildVersions:
             raise
         return self.commit(prepared, copied, origin=origin, note=note)
 
+    def wants_auto(self, status: TrackStatus) -> bool:
+        """The checked build should be backed up automatically: a tracking firmware with
+        auto_snapshot on, not read-only, a flashable state, no backup of it in progress,
+        and content (digest without the erase option) different from the latest version.
+        Whether a job holds the firmware is the caller's to judge."""
+        firmware_id = status.firmware_id
+        try:
+            stored = self._ctx.firmware.get(firmware_id)
+        except KeyError:
+            return False
+        if not stored.source.tracking or not stored.auto_snapshot or stored.read_only:
+            return False
+        if not status.state.flashable or firmware_id in self._running:
+            return False
+        latest = self._ctx.versions.latest(firmware_id)
+        return latest is None or latest.digest != digest(status.firmware, erase_all=False)
+
     def busy(self, firmware_id: str) -> bool:
         """A backup of the firmware is in progress."""
         return firmware_id in self._running
