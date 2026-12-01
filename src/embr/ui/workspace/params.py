@@ -6,6 +6,7 @@ from typing import cast
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGridLayout,
@@ -22,8 +23,9 @@ from embr.core.firmware.entries import FolderError
 from embr.core.firmware.files import local_file
 from embr.core.firmware.import_pio import BOOT_APP0
 from embr.core.firmware.model import Firmware, Source, editable_params
+from embr.core.firmware.store import ReadOnlyError
 from embr.core.flasher.plan import AFTER_MODES, BEFORE_MODES
-from embr.i18n import tr
+from embr.i18n import N_, tr
 from embr.ui.owner import Owner
 from embr.ui.widgets import (
     browse_row,
@@ -36,6 +38,11 @@ from embr.ui.widgets import (
     small,
     tag,
     titled_box,
+)
+
+KEEP_ELF = N_("Keep the ELF file with each version")
+KEEP_ELF_NOTE = N_(
+    "For decoding crash backtraces; adds the ELF size (often several MB) to each version."
 )
 
 
@@ -130,6 +137,8 @@ class ParamsTab(QWidget):
             lambda: self._set("tags", [t.strip() for t in tags.text().split(",") if t.strip()])
         )
         self._add(tr("Tags"), tags)
+        if firmware.source.tracking:
+            self._add(tr("Versions"), *self._keep_elf(firmware, locked))
         if firmware.source == Source.ARCHIVED:
             self.extra.addWidget(
                 _box(
@@ -143,6 +152,27 @@ class ParamsTab(QWidget):
                     ],
                 )
             )
+
+    def _keep_elf(self, firmware: Firmware, locked: bool) -> tuple[QWidget, str]:
+        box = QCheckBox(tr(KEEP_ELF))
+        box.setChecked(firmware.keep_elf)
+        box.setEnabled(not locked)
+
+        def toggled(on: bool) -> None:
+            self._set_keep_elf(firmware, on)
+
+        box.toggled.connect(toggled)
+        return box, tr(KEEP_ELF_NOTE)
+
+    def _set_keep_elf(self, firmware: Firmware, on: bool) -> None:
+        try:
+            self._owner.library.set_keep_elf(firmware.id, on)
+        except (ValueError, ReadOnlyError) as exc:
+            self._owner.note("error", f"[firmware] {firmware.name}: {exc}")
+        else:
+            shown = "on" if on else "off"  # logs stay English
+            self._owner.note("dim", f"[firmware] {firmware.name}: keep ELF {shown}")
+        self._owner.changed()
 
     def _add(self, title: str, widget: QWidget, note: str = "") -> None:
         self.grid.addWidget(field_caption(title), self._row, 0)

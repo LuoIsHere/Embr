@@ -39,7 +39,7 @@ from embr.core.firmware.import_pio import (
 from embr.core.firmware.store import ReadOnlyError, default_name_archived
 from embr.core.flasher.merge import MergeError
 from embr.core.package import PACKAGE_SUFFIX, PackageError
-from embr.core.versions import Origin, Version
+from embr.core.versions import Origin, Version, elf_entry
 from embr.i18n import N_, tr
 from embr.ui import dialogs
 from embr.ui.adapters import settings as ui_settings
@@ -449,8 +449,9 @@ class LibraryActions:
         window.changed()
 
     def version_action(self, name: str, version_id: str) -> None:
-        """An item of a version's context menu: view, save (as firmware), merge, pin (or
-        unpin), delete. Only view and merge while the firmware is locked or read-only."""
+        """An item of a version's context menu: view, save (as firmware), merge, elf (save
+        the ELF as a file), pin (or unpin), delete. Only view, merge and elf while the
+        firmware is locked or read-only."""
         window = self._window
         if name == "view":
             window.view_version(version_id)
@@ -464,6 +465,9 @@ class LibraryActions:
             return
         if name == "merge":
             self._merge_version(version, firmware.name)
+            return
+        if name == "elf":
+            self._save_elf(version)
             return
         if window.is_locked(firmware.id) or firmware.read_only:
             return
@@ -516,6 +520,27 @@ class LibraryActions:
         else:
             return
         window.changed()
+
+    def _save_elf(self, version: Version) -> None:
+        """Save ELF as...: the kept ELF under its original name, in the build folder."""
+        window = self._window
+        kept = elf_entry(version)
+        if kept is None:
+            return
+        build = Path(version.build_path) if version.build_path else None
+        folder = build if build is not None and build.is_dir() else Path.home()
+        chosen, _ = QFileDialog.getSaveFileName(
+            window, tr("Save ELF as"), str(folder / kept.name), "ELF (*.elf);;* (*)"
+        )
+        if not chosen:
+            return
+        label = f"#{version.seq} '{version.name}'"
+        try:
+            window.library.versions.save_elf(version, Path(chosen))
+        except (LookupError, OSError) as exc:
+            window.note("error", f"[version] {label}: ELF not saved, {exc}")
+            return
+        window.note("ok", f"[version] {label}: ELF saved to {chosen}")
 
     def _merge_version(self, version: Version, firmware_name: str) -> None:
         """Merge to .bin... of a version: the output is named after the version and placed in

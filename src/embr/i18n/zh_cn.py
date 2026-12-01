@@ -800,6 +800,13 @@ TEXT: dict[str, str] = {
     "Pin": "固定",
     "Unpin": "取消固定",
     "Save as firmware": "另存为固件",
+    "Save ELF as…": "ELF 另存为…",
+    "Save ELF as": "ELF 另存为",
+    "The ELF file is kept with this version.": "此版本保存了 ELF 文件。",
+    "Keep the ELF file with each version": "每个版本同时保存 ELF 文件",
+    "For decoding crash backtraces; adds the ELF size (often several MB) to each version.": (
+        "用于解析崩溃回溯；每个版本会多占一个 ELF 的大小（通常几 MB）。"
+    ),
     "A new archived firmware is created next to <b>{0}</b> with the files of this version. A duplicate name gets a numeric suffix.": (
         "将在 <b>{0}</b> 旁新建一个归档固件，使用此版本的文件。名称重复时自动加数字后缀。"
     ),

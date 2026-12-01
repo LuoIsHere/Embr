@@ -21,7 +21,14 @@ from PySide6.QtWidgets import (
 
 from embr.app.tracking import TrackStatus
 from embr.core.firmware.model import Firmware
-from embr.core.versions import Origin, Version, changes_text, framework_text, minute
+from embr.core.versions import (
+    Origin,
+    Version,
+    changes_text,
+    elf_entry,
+    framework_text,
+    minute,
+)
 from embr.i18n import N_, tr
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.dialogs.device import size_text
@@ -56,6 +63,7 @@ NO_FLASHES = "—"
 ORIGIN_LABELS = {Origin.MANUAL: N_("manual"), Origin.AUTO: N_("auto"), Origin.CLI: "CLI"}
 NAME_HINT = N_("Version name. Clear the field and confirm to restore the default name")
 FLASH_SETTINGS = N_("flash settings")
+ELF_KEPT = N_("The ELF file is kept with this version.")
 
 
 def shown_framework(version: Version) -> str:
@@ -104,7 +112,7 @@ class VersionsTab(QWidget):
     )
     version_action = Signal(str, str)
     """(action, version id) chosen in the context menu or by a double click on a row:
-    view, save, merge, pin, delete."""
+    view, save, merge, elf (save the ELF as a file), pin, delete."""
 
     def __init__(self, owner: Owner) -> None:
         super().__init__()
@@ -201,7 +209,8 @@ class VersionsTab(QWidget):
         name.setCursorPosition(0)  # a name wider than its column shows its start
         name.setProperty("kind", "cell")
         name.setReadOnly(locked)
-        name.setToolTip(tr(NAME_HINT))
+        hint = tr(NAME_HINT)
+        name.setToolTip(f"{hint}\n{tr(ELF_KEPT)}" if elf_entry(version) is not None else hint)
         name.editingFinished.connect(lambda v=version, w=name: self._rename(v, w))
         self.table.setCellWidget(row, NAME, _cell(name))
         texts = (
@@ -246,7 +255,8 @@ class VersionsTab(QWidget):
 
     def menu_for(self, version: Version) -> tuple[QMenu, dict[str, QAction]]:
         """The context menu of a row and its actions by name. While the firmware is locked
-        or read-only only View this version and Merge to .bin... are available."""
+        or read-only only View this version, Merge to .bin... and Save ELF as... are
+        available; Save ELF as... only when the version keeps an ELF file."""
         firmware = self._firmware
         assert firmware is not None
         locked = self._owner.is_locked(firmware.id) or firmware.read_only
@@ -255,12 +265,14 @@ class VersionsTab(QWidget):
             "view": menu.addAction(tr("View this version")),
             "save": menu.addAction(tr("Save as firmware…")),
             "merge": menu.addAction(tr("Merge to .bin…")),
+            "elf": menu.addAction(tr("Save ELF as…")),
             "pin": menu.addAction(tr("Unpin") if version.pinned else tr("Pin")),
         }
         menu.addSeparator()
         actions["delete"] = danger_action(menu, tr("Delete…"), lambda: None)
         for name in ("save", "pin", "delete"):
             actions[name].setEnabled(not locked)
+        actions["elf"].setEnabled(elf_entry(version) is not None)
         return menu, actions
 
     def _double_clicked(self, row: int, _column: int) -> None:

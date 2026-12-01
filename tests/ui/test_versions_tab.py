@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog, QLineEdit
 
 from embr.app import versions as app_versions
 from embr.app.merging import MergeOptions
@@ -332,9 +332,10 @@ def test_the_menu_offers_only_view_and_merge_while_locked(
         "View this version",
         "Save as firmware…",
         "Merge to .bin…",
+        "Save ELF as…",
         "Pin",
     ]
-    assert all(a.isEnabled() for a in actions.values())
+    assert {n for n, a in actions.items() if not a.isEnabled()} == {"elf"}  # keeps no ELF
 
     def locked(_firmware_id: str) -> bool:
         return True
@@ -499,3 +500,72 @@ def test_a_renamed_file_shows_old_and_new_names() -> None:
     assert changes(renamed, before) == "env_test.bin \u2192 embr_renamed.bin"
     moved = _version(boot, _entry("embr_renamed.bin", "app", 0x20000, "c"))
     assert changes(moved, before) == "embr_renamed.bin, env_test.bin"  # another address
+
+
+# --- the kept ELF -----------------------------------------------------------------------
+
+
+def _keep_box(window: EmbrWindow) -> QCheckBox | None:
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)  # the page rebuilt
+    boxes = [
+        b
+        for b in window.firmware_view.params.findChildren(QCheckBox)
+        if b.text() == "Keep the ELF file with each version"
+    ]
+    return boxes[0] if boxes else None
+
+
+def test_the_keep_elf_switch_is_shown_for_tracking_firmware_only(
+    window: EmbrWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firmware_id, _ = _tracked(window, tmp_path)
+    window.select_firmware(firmware_id)
+    box = _keep_box(window)
+    assert box is not None and box.isEnabled() and not box.isChecked()
+    box.setChecked(True)
+    assert window.library.firmware(firmware_id).keep_elf
+    box = _keep_box(window)
+    assert box is not None and box.isChecked()  # shown again after the refresh
+
+    def locked(_firmware_id: str) -> bool:
+        return True
+
+    monkeypatch.setattr(window, "is_locked", locked)
+    window.firmware_view.params.show_firmware(window.library.firmware(firmware_id))
+    box = _keep_box(window)
+    assert box is not None and not box.isEnabled()
+
+    fixed = window.library.create_firmware("fixed")
+    window.select_firmware(fixed.id)
+    assert _keep_box(window) is None
+
+
+def test_save_elf_as(window: EmbrWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    firmware_id, app = _tracked(window, tmp_path)
+    elf = app.with_suffix(".elf")
+    elf.write_bytes(b"\x7fELF demo")
+    stat = app.stat()
+    os.utime(elf, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    window.library.set_keep_elf(firmware_id, True)
+    _backup(window, firmware_id)
+    tab = _shown(window, firmware_id)
+    assert "The ELF file is kept with this version." in _edit(tab, 0, NAME).toolTip()
+
+    def locked(_firmware_id: str) -> bool:
+        return True
+
+    monkeypatch.setattr(window, "is_locked", locked)  # saving a copy changes nothing
+    assert _menu(_shown(window, firmware_id))["elf"].isEnabled()
+
+    target = tmp_path / "out" / "kept.elf"
+    target.parent.mkdir()
+    asked: list[str] = []
+
+    def save_name(_parent: object, _title: str, start: str, *_rest: object) -> tuple[str, str]:
+        asked.append(start)
+        return str(target), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_name)
+    tab.version_action.emit("elf", tab.shown[0].id)
+    assert Path(asked[0]) == elf.parent.resolve() / elf.name  # the build folder, its own name
+    assert target.read_bytes() == elf.read_bytes()

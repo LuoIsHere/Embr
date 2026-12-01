@@ -22,6 +22,7 @@ in_progress()): its copy may reuse a stored file before commit() records it.
 
 import datetime
 import hashlib
+import shutil
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -52,6 +53,7 @@ from embr.core.versions import (
     VersionDraft,
     VersionEntry,
     VersionParams,
+    elf_entry,
     flash_entries,
 )
 from embr.i18n import N_
@@ -416,6 +418,14 @@ class BuildVersions:
         created.entries = shown.entries
         self._ctx.firmware.save(created)
         return created
+
+    def save_elf(self, version: Version, destination: Path) -> None:
+        """Copy the app ELF kept with the version to `destination`. LookupError when the
+        version keeps none; OSError when the archive file is missing or the copy fails."""
+        kept = elf_entry(version)
+        if kept is None:
+            raise LookupError(f"version #{version.seq} keeps no ELF file")
+        shutil.copyfile(self._ctx.archive.path(kept.sha256), destination)
 
     def _entries(self, version: Version) -> list[Entry]:
         entries = [
