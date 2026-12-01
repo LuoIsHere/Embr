@@ -222,6 +222,10 @@ QPushButton:hover {{ background: {p.hover}; }}
 QPushButton:disabled {{ color: {p.fg_3}; }}
 QPushButton[kind="ibtn"] {{ color: {p.fg_2}; padding: 0px 8px; min-height: 26px; min-width: 12px; }}
 QPushButton[kind="ibtn"]:hover {{ color: {p.fg}; }}
+QPushButton[seg="left"] {{ border-top-right-radius: 0px; border-bottom-right-radius: 0px; }}
+QPushButton[seg="right"] {{ border-top-left-radius: 0px; border-bottom-left-radius: 0px;
+  border-left: none; }}
+QPushButton[seg="right"]:checked {{ background: {p.accent_soft}; color: {p.accent}; }}
 QPushButton[kind="ibtn"][copied="1"] {{ color: {p.ok}; border-color: {p.ok}; }}
 #cmdbar QPushButton[kind="ibtn"] {{ min-width: {COPY_BUTTON_WIDTH - 2 * 8 - 2 * 1}px; }}
 QPushButton[kind="primary"] {{ background: {p.accent}; border-color: {p.accent};

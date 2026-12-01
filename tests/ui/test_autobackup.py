@@ -12,8 +12,10 @@ from PySide6.QtWidgets import QApplication
 
 from embr.app import versions as app_versions
 from embr.core.versions import Origin
+from embr.i18n import Language, set_language, tr
 from embr.ui import dialogs
 from embr.ui.window import EmbrWindow
+from embr.ui.workspace.entries import AUTO_IS_ON, AUTO_TIP
 
 # pyright: reportPrivateUsage=false
 
@@ -146,3 +148,56 @@ def test_a_failed_automatic_backup_is_one_log_line(
     assert "automatic backup skipped" in _log(window)
     assert no_dialogs == []
     assert not window.library.versions.busy(firmware_id)
+
+
+# --- the Auto switch beside Back up this build ---------------------------------------------
+
+
+def test_the_auto_switch(
+    window: EmbrWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firmware_id, _ = _tracked(window, tmp_path)
+    window.library.set_auto_snapshot(firmware_id, False)
+    _copy_at_once(window)
+    window.select_firmware(firmware_id)
+    entries = window.firmware_view.entries
+    switch, manual = entries.auto_button, entries.backup_button
+    assert switch.isVisibleTo(window) and switch.isEnabled() and not switch.isChecked()
+    assert manual.isEnabled()
+
+    switch.click()  # on: saved, and the build checked now is backed up
+    _settle()
+    assert window.library.firmware(firmware_id).auto_snapshot
+    assert _origins(window, firmware_id) == [Origin.AUTO]
+    assert switch.isChecked() and not manual.isEnabled()
+    assert manual.toolTip() == "Automatic backup is on"
+    assert switch.toolTip().startswith("Back up every new build Embr checks.")
+
+    def locked(_firmware_id: str) -> bool:
+        return True
+
+    def unlocked(_firmware_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(window, "is_locked", locked)
+    window.changed()
+    assert not switch.isEnabled() and switch.isChecked()
+    monkeypatch.setattr(window, "is_locked", unlocked)
+    window.changed()
+
+    switch.click()  # off again
+    assert not window.library.firmware(firmware_id).auto_snapshot
+    assert manual.isEnabled() and not switch.isChecked()
+
+    fixed = window.library.create_firmware("fixed")
+    window.select_firmware(fixed.id)
+    assert not switch.isVisibleTo(window) and not manual.isVisibleTo(window)
+
+
+def test_auto_texts_in_chinese() -> None:
+    set_language(Language.ZH_CN)
+    try:
+        assert tr(AUTO_IS_ON) == "已开启自动备份"
+        assert tr(AUTO_TIP).startswith("备份 Embr 检查到的每个新构建。")
+    finally:
+        set_language(Language.ENGLISH)

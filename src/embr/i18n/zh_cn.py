@@ -801,6 +801,12 @@ TEXT: dict[str, str] = {
     "Unpin": "取消固定",
     "Save as firmware": "另存为固件",
     "Save ELF as…": "ELF 另存为…",
+    "Auto": "自动",
+    "Back up every new build Embr checks. Builds made while Embr is closed are missed; a post-build hook (embr-cli snapshot) misses none.": (
+        "备份 Embr 检查到的每个新构建。Embr 未运行期间的构建不会被备份；"
+        "使用构建后钩子（embr-cli snapshot）可以不漏。"
+    ),
+    "Automatic backup is on": "已开启自动备份",
     "Save ELF as": "ELF 另存为",
     "The ELF file is kept with this version.": "此版本保存了 ELF 文件。",
     "Keep the ELF file with each version": "每个版本同时保存 ELF 文件",

@@ -39,6 +39,7 @@ from embr.core.firmware.image_header import format_revision
 from embr.core.firmware.image_sniff import parse_partition_table
 from embr.core.firmware.kinds import EntryKind
 from embr.core.firmware.model import AddressSource, Entry, Firmware
+from embr.core.firmware.store import ReadOnlyError
 from embr.core.firmware.tracking import EntryMark
 from embr.i18n import N_, tr
 from embr.ui import dialogs
@@ -113,6 +114,12 @@ _HIDDEN_LAST = (6, 4)
 
 BACK_UP = N_("Back up this build…")
 BACKING_UP = N_("Backing up…")
+AUTO = N_("Auto")
+AUTO_TIP = N_(
+    "Back up every new build Embr checks. Builds made while Embr is closed are missed; "
+    "a post-build hook (embr-cli snapshot) misses none."
+)
+AUTO_IS_ON = N_("Automatic backup is on")
 
 
 class EntriesTab(QWidget):
@@ -180,8 +187,17 @@ class EntriesTab(QWidget):
         )
         row_layout.addWidget(self.from_build, 1)
         self.backup_button = button(tr(BACK_UP), "ibtn")
+        self.backup_button.setProperty("seg", "left")
         self.backup_button.clicked.connect(lambda: owner.firmware_action("backup"))
-        row_layout.addWidget(self.backup_button)
+        self.auto_button = button(tr(AUTO), "ibtn", tooltip=tr(AUTO_TIP))
+        self.auto_button.setProperty("seg", "right")
+        self.auto_button.setCheckable(True)
+        self.auto_button.clicked.connect(self._auto_clicked)
+        backup = QHBoxLayout()  # one control: the manual backup and its Auto switch
+        backup.setSpacing(0)
+        backup.addWidget(self.backup_button)
+        backup.addWidget(self.auto_button)
+        row_layout.addLayout(backup)
         self.merge_button = button(tr("Merge to .bin…"), "ibtn")
         self.merge_button.setFixedWidth(130)
         self.merge_button.clicked.connect(self.merge_requested.emit)
@@ -250,19 +266,41 @@ class EntriesTab(QWidget):
             self._restore_typing(*typing)
 
     def show_backup(self, status: TrackStatus) -> None:
-        """Back up this build, left of Merge: tracking firmware only; disabled (the state as
-        the tooltip) unless the build can be flashed, while a backup of it runs, and while
-        the firmware is locked or read-only."""
+        """Back up this build with its Auto switch, left of Merge: tracking firmware only.
+        The switch shows the firmware's auto_snapshot and is disabled while the firmware is
+        locked or read-only. The button is disabled (the reason as the tooltip) while Auto
+        is on, unless the build can be flashed, while a backup of it runs, and while the
+        firmware is locked or read-only."""
         firmware = status.firmware
         tracking = firmware.source.tracking
         busy = tracking and self._owner.library.versions.busy(firmware.id)
         locked = self._owner.is_locked(firmware.id) or firmware.read_only
+        auto = tracking and self._owner.library.firmware(firmware.id).auto_snapshot
         flashable = status.state.flashable
+        switch = self.auto_button
+        switch.setVisible(tracking)
+        switch.setChecked(auto)
+        switch.setEnabled(tracking and not locked)
         button = self.backup_button
         button.setVisible(tracking)
         button.setText(tr(BACKING_UP) if busy else tr(BACK_UP))
-        button.setEnabled(tracking and flashable and not busy and not locked)
-        button.setToolTip("" if flashable else tr(STATE_TEXT[status.state]))
+        button.setEnabled(tracking and flashable and not busy and not locked and not auto)
+        button.setToolTip(
+            tr(AUTO_IS_ON) if auto else "" if flashable else tr(STATE_TEXT[status.state])
+        )
+
+    def _auto_clicked(self, on: bool) -> None:
+        firmware = self._firmware
+        if firmware is None:
+            return
+        try:
+            self._owner.library.set_auto_snapshot(firmware.id, on)
+        except (ValueError, ReadOnlyError) as exc:
+            self._owner.note("error", f"[firmware] {firmware.name}: {exc}")
+        else:
+            shown = "on" if on else "off"  # logs stay English
+            self._owner.note("dim", f"[firmware] {firmware.name}: automatic backup {shown}")
+        self._owner.changed()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """Refit on the table viewport's own resize: by then it has its final width (this
