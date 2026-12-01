@@ -8,6 +8,11 @@ files and may run anywhere. Every prepare() that returns Prepared must be follow
 commit() or abandon(). backup() runs all three in a row (no GUI thread to keep free).
 A firmware has at most one backup in progress.
 
+ELF: with the firmware's keep_elf on, the app ELF of the build is stored too and kept as
+an entry of kind ELF_KIND after the flash entries. It is not part of the digest, so a build
+that differs only in its ELF is no new version; it is never flashed, merged or saved as a
+firmware entry. A missing or unreadable ELF is skipped and the version made without it.
+
 Files: a version's files are stored with Archive.store()/register(), without a name record.
 Deleting versions removes exactly the files that only they used: files still referred to by
 a firmware entry or another version stay, and no other unreferenced file is touched (that
@@ -28,7 +33,7 @@ from embr.app.context import AppContext
 from embr.app.flashplan import PlanError
 from embr.app.tracking import STATE_TEXT, BuildChangedError, Tracker, TrackStatus
 from embr.core import vcs
-from embr.core.firmware.files import archive_ref, entry_file, is_blank
+from embr.core.firmware.files import archive_ref, entry_file, is_blank, local_file, path_key
 from embr.core.firmware.image_header import read_image_header
 from embr.core.firmware.import_idf import IdfBuildError, read_build
 from embr.core.firmware.import_pio import EnvRef, Framework, arduino_version, framework_of
@@ -40,7 +45,15 @@ from embr.core.storage.database import write_transaction
 from embr.core.storage.ids import new_id
 from embr.core.storage.names import check_name, clean_name
 from embr.core.vcs import GitState
-from embr.core.versions import Origin, Version, VersionDraft, VersionEntry, VersionParams
+from embr.core.versions import (
+    ELF_KIND,
+    Origin,
+    Version,
+    VersionDraft,
+    VersionEntry,
+    VersionParams,
+    flash_entries,
+)
 from embr.i18n import N_
 
 
@@ -79,6 +92,8 @@ class Prepared:
     project name copy() reads from the app image."""
     arduino_package: Path | None
     """Framework package of a PlatformIO Arduino build, else None."""
+    elf: Path | None = None
+    """The app ELF to keep (keep_elf on and its path known), else None."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +109,8 @@ class Copied:
     """From the app image."""
     arduino_version: str | None
     git: GitState | None
+    elf: tuple[str, int] | None = None
+    """(sha256, size) of the stored app ELF; None when not kept or not readable."""
 
 
 class BuildVersions:
@@ -146,6 +163,7 @@ class BuildVersions:
                 if self._uses_app_version(firmware)
                 else self._tracker.framework_package(firmware_id)
             ),
+            elf=self._elf(firmware) if self._ctx.firmware.get(firmware_id).keep_elf else None,
         )
         self._running[firmware_id] = prepared
         return prepared
@@ -176,6 +194,12 @@ class BuildVersions:
             if header is None and entry.kind == EntryKind.APP and entry.enabled:
                 header = read_image_header(data)
         git = vcs.read_state(prepared.project_dir) if prepared.project_dir is not None else None
+        elf = None
+        if prepared.elf is not None:
+            try:
+                elf = self._ctx.archive.store(prepared.elf.read_bytes())
+            except OSError:  # missing or unreadable: the version is made without it
+                elf = None
         package = prepared.arduino_package
         return Copied(
             tuple(files),
@@ -184,6 +208,7 @@ class BuildVersions:
             project_name=header.project_name if header is not None else None,
             arduino_version=arduino_version(package) if package is not None else None,
             git=git,
+            elf=elf,
         )
 
     def commit(
@@ -220,7 +245,8 @@ class BuildVersions:
                 entries=tuple(
                     _version_entry(e, sha, size)
                     for e, (sha, size) in zip(firmware.entries, copied.files, strict=True)
-                ),
+                )
+                + _elf_entry(prepared.elf, copied.elf),
                 chip=firmware.chip,
                 app_version=copied.app_version,
                 git_commit=copied.git.commit if copied.git is not None else None,
@@ -230,6 +256,8 @@ class BuildVersions:
                 note=note,
             )
             files = dict(copied.files)
+            if copied.elf is not None:
+                files.setdefault(*copied.elf)
             with write_transaction(self._ctx.database):
                 if not all(self._stored(sha, size) for sha, size in files.items()):
                     raise BackupAbandonedError()
@@ -404,7 +432,7 @@ class BuildVersions:
                 enabled=e.enabled,
                 note=e.note,
             )
-            for e in version.entries
+            for e in flash_entries(version)
         ]
         if version.chip:
             probe = Firmware("", "", None, "", Source.ARCHIVED, entries=entries)
@@ -431,6 +459,28 @@ class BuildVersions:
         except IdfBuildError:
             return None
 
+    @staticmethod
+    def _elf(firmware: Firmware) -> Path | None:
+        """The app ELF of the build: ESP-IDF from project_description.json (the link whose
+        image is the app's file), PlatformIO the ".elf" next to the app's file with the
+        same stem. None when there is no enabled app entry or no link names it; whether
+        the file exists is left to copy()."""
+        app = next((e for e in firmware.entries if e.kind == EntryKind.APP and e.enabled), None)
+        image = local_file(app) if app is not None else None
+        if image is None:
+            return None
+        if firmware.source == Source.PIO_BUILD:
+            return image.with_suffix(".elf")
+        ref = firmware.build_ref
+        if firmware.source != Source.IDF_BUILD or ref is None:
+            return None
+        try:
+            links = read_build(Path(ref.path)).links
+        except IdfBuildError:
+            return None
+        key = path_key(image)
+        return next((link.elf for link in links if path_key(link.image) == key), None)
+
     def _uses_app_version(self, firmware: Firmware) -> bool:
         """False for a PlatformIO Arduino build: its app descriptor carries the Arduino
         core's version. The framework is decided as the resolve decides it (framework_of:
@@ -447,6 +497,13 @@ def _pio_project(firmware: Firmware) -> str | None:
     if firmware.source != Source.PIO_BUILD or ref is None or not ref.env:
         return None
     return f"{Path(ref.path).name} · {ref.env}"
+
+
+def _elf_entry(path: Path | None, stored: tuple[str, int] | None) -> tuple[VersionEntry, ...]:
+    if path is None or stored is None:
+        return ()
+    sha256, size = stored
+    return (VersionEntry(path.name, ELF_KIND, None, sha256, size, enabled=False),)
 
 
 def _version_entry(entry: Entry, sha256: str, size: int) -> VersionEntry:

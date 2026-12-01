@@ -13,6 +13,7 @@ from embr.core.storage.database import open_database
 from embr.core.storage.ids import new_id
 from embr.core.storage.settings import Settings
 from embr.core.versions import (
+    ELF_KIND,
     KEEP_AUTO_DEFAULT,
     KEEP_AUTO_MAX,
     KEEP_AUTO_MIN,
@@ -23,7 +24,10 @@ from embr.core.versions import (
     VersionParams,
     VersionStore,
     base_name,
+    changes_text,
     default_name,
+    elf_entry,
+    flash_entries,
     is_renamed,
     keep_auto,
 )
@@ -370,3 +374,16 @@ def test_keep_auto(tmp_path: Path, stored: str | None, expected: int) -> None:
     if stored is not None:
         settings.set("versions", "keep_auto", stored)
     assert keep_auto(settings) == expected
+
+
+def test_a_kept_elf_is_no_change(store: VersionStore, connection: sqlite3.Connection) -> None:
+    elf = VersionEntry("hello.elf", ELF_KIND, None, "e" * 64, 900000, False)
+    other_elf = dataclasses.replace(elf, sha256="f" * 64)
+    first = _insert(store, connection, entries=(BOOT, APP, elf))
+    second = _insert(store, connection, entries=(BOOT, APP, other_elf))
+    third = _insert(store, connection, entries=(BOOT, APP))
+    assert store.get(first.id) == first  # kept like any entry
+    assert (flash_entries(first), elf_entry(first), elf_entry(third)) == ((BOOT, APP), elf, None)
+    changes = {"arrow": "->", "flash_settings": "flash settings"}
+    assert changes_text(second, first, **changes) == ""
+    assert changes_text(third, second, **changes) == ""

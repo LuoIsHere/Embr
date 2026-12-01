@@ -26,6 +26,10 @@ KEEP_AUTO_DEFAULT = 20
 KEEP_AUTO_MIN = 1
 KEEP_AUTO_MAX = 200
 
+ELF_KIND = "elf"
+"""VersionEntry.kind of the app ELF kept with a version: stored, never flashed, not part
+of the version's content (digest) or of its changes."""
+
 
 class Origin(StrEnum):
     MANUAL = "manual"
@@ -152,6 +156,16 @@ def keep_auto(settings: Settings) -> int:
     return min(max(value, KEEP_AUTO_MIN), KEEP_AUTO_MAX)
 
 
+def flash_entries(version: "Version") -> tuple["VersionEntry", ...]:
+    """The version's entries without the kept ELF, in order."""
+    return tuple(e for e in version.entries if e.kind != ELF_KIND)
+
+
+def elf_entry(version: "Version") -> "VersionEntry | None":
+    """The app ELF kept with the version, or None."""
+    return next((e for e in version.entries if e.kind == ELF_KIND), None)
+
+
 def minute(created_at: str) -> str:
     """ "2026-11-26T10:05:09" -> "2026-11-26 10:05"."""
     return created_at[:16].replace("T", " ")
@@ -183,11 +197,12 @@ def changes_text(
     "" for the first version."""
     if previous is None:
         return ""
-    now = {e.name: e.sha256 for e in version.entries}
-    before = {e.name: e.sha256 for e in previous.entries}
-    removed = [e for e in previous.entries if e.name not in now]
+    entries, earlier = flash_entries(version), flash_entries(previous)
+    now = {e.name: e.sha256 for e in entries}
+    before = {e.name: e.sha256 for e in earlier}
+    removed = [e for e in earlier if e.name not in now]
     renamed: dict[str, str] = {}
-    for entry in version.entries:
+    for entry in entries:
         if entry.name in before:
             continue
         old = next((r for r in removed if (r.kind, r.address) == (entry.kind, entry.address)), None)

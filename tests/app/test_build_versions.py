@@ -42,7 +42,7 @@ from embr.core.firmware.kinds import EntryKind
 from embr.core.firmware.model import Source
 from embr.core.firmware.tracking import BLANK_NAME, ResolveState, digest
 from embr.core.vcs import GitState
-from embr.core.versions import Origin, Version, minute
+from embr.core.versions import Origin, Version, elf_entry, flash_entries, minute
 
 GIT = GitState(commit="c" * 40, describe="v1.0-2-gccccccc", dirty=False)
 
@@ -646,3 +646,83 @@ def test_clean_archive_keeps_the_files_of_a_backup_in_progress(
     assert shared and archiver.clean(shared).deleted == 0
     rig.versions.abandon(prepared)
     assert {f.sha256 for f in archiver.unreferenced()} == set(shared)
+
+
+# --- the app ELF -------------------------------------------------------------------------
+
+
+def _with_elf(rig: Rig, image: Path, data: bytes = b"ELF demo") -> Path:
+    """Write the ELF the build links `image` from, as old as the image (so the build does
+    not look like it is still running), and turn keep_elf on."""
+    elf = image.with_suffix(".elf")
+    elf.write_bytes(data)
+    stat = image.stat()
+    os.utime(elf, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    rig.library.set_keep_elf(rig.firmware_id, True)
+    return elf
+
+
+def test_a_kept_elf_is_stored_but_never_flashed(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    plain = rig.tracker.check(rig.firmware_id)
+    elf = _with_elf(rig, rig.app)
+    version = _backup(rig)
+
+    kept = elf_entry(version)
+    assert kept is not None and version.entries[-1] == kept
+    assert (kept.name, kept.address, kept.enabled) == ("hello_esp32s3.elf", None, False)
+    assert context.archive.path(kept.sha256).read_bytes() == elf.read_bytes()
+    assert version.digest == digest(plain.firmware, erase_all=False)  # not part of the content
+    assert [e.name for e in flash_entries(version)] == [e.name for e in plain.firmware.entries]
+    shown = rig.versions.as_firmware(version)
+    assert [e.sha256 for e in shown.entries] == [e.sha256 for e in flash_entries(version)]
+    saved = rig.versions.save_as_firmware(version.id)
+    assert kept.sha256 not in {e.sha256 for e in saved.entries}
+
+    _with_elf(rig, rig.app, b"ELF other")  # only the ELF changed: no new version
+    assert _backup(rig) == version
+
+
+def test_no_elf_is_kept_when_off_or_missing(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    elf = _with_elf(rig, rig.app)
+    rig.library.set_keep_elf(rig.firmware_id, False)
+    first = _backup(rig)
+    assert elf_entry(first) is None
+
+    rig.library.set_keep_elf(rig.firmware_id, True)
+    elf.unlink()
+    flip_last_byte(rig.app)
+    second = _backup(rig)  # made without it
+    assert second.seq == 2 and elf_entry(second) is None
+
+
+def test_the_elf_of_a_deleted_version_is_reclaimed_and_kept_by_clean_archive(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    _with_elf(rig, rig.app)
+    version = _backup(rig)
+    kept = elf_entry(version)
+    assert kept is not None
+    assert rig.versions.exclusive_size(rig.firmware_id) == sum(e.size for e in version.entries)
+
+    archiver = Archiver(context, rig.tracker)
+    archiver.clean([f.sha256 for f in context.archive.files()])
+    assert context.archive.has(kept.sha256)
+    assert rig.versions.freed_by([version.id]) == sum(e.size for e in version.entries)
+    rig.versions.delete([version.id])
+    assert not context.archive.has(kept.sha256)
+
+
+def test_pio_keeps_the_elf_next_to_the_app(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig, _ = _pio(context, tmp_path, "espidf_esp32s3")
+    _with_elf(rig, rig.build / "firmware.bin")
+    kept = elf_entry(_backup(rig))
+    assert kept is not None and kept.name == "firmware.elf"
