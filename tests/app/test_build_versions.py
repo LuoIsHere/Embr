@@ -653,7 +653,7 @@ def test_clean_archive_keeps_the_files_of_a_backup_in_progress(
 # --- the app ELF -------------------------------------------------------------------------
 
 
-def _with_elf(rig: Rig, image: Path, data: bytes = b"ELF demo") -> Path:
+def _with_elf(rig: Rig, image: Path, data: bytes = b"\x7fELF demo") -> Path:
     """Write the ELF the build links `image` from, as old as the image (so the build does
     not look like it is still running), and turn keep_elf on."""
     elf = image.with_suffix(".elf")
@@ -683,7 +683,7 @@ def test_a_kept_elf_is_stored_but_never_flashed(
     saved = rig.versions.save_as_firmware(version.id)
     assert kept.sha256 not in {e.sha256 for e in saved.entries}
 
-    _with_elf(rig, rig.app, b"ELF other")  # only the ELF changed: no new version
+    _with_elf(rig, rig.app, b"\x7fELF other")  # only the ELF changed: no new version
     assert _backup(rig) == version
 
 
@@ -728,6 +728,33 @@ def test_pio_keeps_the_elf_next_to_the_app(
     _with_elf(rig, rig.build / "firmware.bin")
     kept = elf_entry(_backup(rig))
     assert kept is not None and kept.name == "firmware.elf"
+
+
+def test_pio_keeps_the_elf_of_a_custom_progname(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    """As measured on espressif32 6.12.0 and read in the pioarduino builder: PROGNAME names
+    both <name>.bin and <name>.elf in the env's build folder; the old firmware.bin and
+    firmware.elf stay until a clean. The ELF kept is the one of the app image followed."""
+    rig, _ = _pio(context, tmp_path, "espidf_esp32s3")
+    old = rig.build / "firmware.bin"
+    _with_elf(rig, old, b"\x7fELF old")
+    data = bytearray(old.read_bytes())
+    data[-1] ^= 0xFF
+    app = rig.build / "my_app.bin"
+    app.write_bytes(bytes(data))
+    stamp = old.stat().st_mtime_ns + 5 * 10**9
+    os.utime(app, ns=(stamp, stamp))
+    _with_elf(rig, app, b"\x7fELF my_app")
+    edit_json(  # what pio reports once PROGNAME is set
+        rig.build / "idedata.json",
+        lambda d: d.update(prog_path=d["prog_path"].replace("firmware.elf", "my_app.elf")),
+    )
+    rig.tracker.invalidate(rig.firmware_id)
+
+    kept = elf_entry(_backup(rig))
+    assert kept is not None and kept.name == "my_app.elf"
+    assert context.archive.path(kept.sha256).read_bytes() == b"\x7fELF my_app"
 
 
 # --- automatic backup ------------------------------------------------------------------
