@@ -53,6 +53,10 @@ from embr.core.storage.names import check_name, clean_name
 from embr.core.vcs import GitState
 from embr.core.versions import (
     ELF_KIND,
+    KEEP_AUTO_KEY,
+    KEEP_AUTO_MAX,
+    KEEP_AUTO_MIN,
+    VERSIONS_SECTION,
     Origin,
     Version,
     VersionDraft,
@@ -357,6 +361,33 @@ class BuildVersions:
         if older:
             self.delete(v.id for v in older)
         return older
+
+    def keep_auto(self) -> int:
+        """How many automatic and CLI versions prune() keeps (core.versions.keep_auto)."""
+        return keep_auto(self._ctx.settings)
+
+    def set_keep_auto(self, count: int) -> None:
+        """Store the number prune() keeps, moved into KEEP_AUTO_MIN..KEEP_AUTO_MAX, in
+        settings.ini. Existing versions are left until the next version is created."""
+        value = min(max(count, KEEP_AUTO_MIN), KEEP_AUTO_MAX)
+        self._ctx.settings.set(VERSIONS_SECTION, KEEP_AUTO_KEY, str(value))
+        self._ctx.settings.save()
+
+    def clean_candidates(
+        self, firmware_id: str, *, keep_latest: int | None = None, before: str | None = None
+    ) -> tuple[list[Version], list[Version]]:
+        """What Clean versions... would delete, whatever made the versions: all but the
+        latest `keep_latest` versions, or those created before the date `before`
+        ("YYYY-MM-DD"); exactly one of the two. Returns (versions to delete, pinned versions
+        the filter matches but that are kept), both newest first."""
+        if (keep_latest is None) == (before is None):
+            raise ValueError("give keep_latest or before")
+        versions = self._ctx.versions.for_firmware(firmware_id)  # newest first
+        if keep_latest is not None:
+            matched = versions[max(keep_latest, 0) :]
+        else:
+            matched = [v for v in versions if v.created_at[:10] < (before or "")]
+        return [v for v in matched if not v.pinned], [v for v in matched if v.pinned]
 
     def forget_firmware(self, firmware_id: str) -> None:
         """The firmware was deleted: drop all its versions and its number counter, and the

@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
 from embr.app.tracking import TrackStatus
 from embr.core.firmware.model import Firmware
 from embr.core.versions import (
-    Origin,
     Version,
     changes_text,
     elf_entry,
@@ -31,9 +30,10 @@ from embr.core.versions import (
 )
 from embr.i18n import N_, tr
 from embr.ui.adapters import settings as ui_settings
+from embr.ui.dialogs.archive import ORIGIN_LABELS
 from embr.ui.dialogs.device import size_text
 from embr.ui.owner import Owner
-from embr.ui.widgets import danger_action, label, plain_table, small
+from embr.ui.widgets import button, danger_action, label, plain_table, small
 from embr.ui.workspace.entries import NOTE_MIN_WIDTH, ROW_PX
 
 COLUMN_WIDTHS = "version_columns"
@@ -60,7 +60,6 @@ HEADER_TIPS = {
 }
 NO_FLASHES = "—"
 """Flashed column of a version never flashed."""
-ORIGIN_LABELS = {Origin.MANUAL: N_("manual"), Origin.AUTO: N_("auto"), Origin.CLI: "CLI"}
 NAME_HINT = N_("Version name. Clear the field and confirm to restore the default name")
 FLASH_SETTINGS = N_("flash settings")
 ELF_KEPT = N_("The ELF file is kept with this version.")
@@ -90,10 +89,20 @@ def flashed_tooltip(flashes: Sequence[tuple[str, str]]) -> str:
 
 
 def footer_text(count: int, freed: int) -> str:
+    """The number of versions and the space only they use (BuildVersions.exclusive_size)."""
     size = size_text(freed)
     if count == 1:
-        return tr(f"1 version; deleting it would free {size}")
-    return tr(f"{count} versions; deleting all would free {size}")
+        return tr(f"1 version · {size} used only by it")
+    return tr(f"{count} versions · {size} used only by them")
+
+
+def rules_text(keep: int) -> str:
+    """The automatic clean-up rule above the table, with the current keep_auto."""
+    return tr(
+        f"Automatic and CLI backups are kept up to the latest {keep}; older ones are removed "
+        "when a new version is created. Versions created by hand, pinned, renamed, with a "
+        "note or flashed are never removed automatically."
+    )
 
 
 class VersionsTab(QWidget):
@@ -113,6 +122,8 @@ class VersionsTab(QWidget):
     version_action = Signal(str, str)
     """(action, version id) chosen in the context menu or by a double click on a row:
     view, save, merge, elf (save the ELF as a file), pin, delete."""
+    clean_requested = Signal(str)
+    """Clean versions... was clicked; the firmware id."""
 
     def __init__(self, owner: Owner) -> None:
         super().__init__()
@@ -143,11 +154,19 @@ class VersionsTab(QWidget):
         """Column -> width _fit_columns() last gave it while the user had not dragged it."""
         header.sectionResized.connect(self._column_dragged)
         self.table.itemChanged.connect(self._pinned)
+        self.rules = small(label("", tone="3", wrap=True))
+        self.clean_button = button(tr("Clean versions…"), "ibtn")
+        self.clean_button.clicked.connect(self._clean_clicked)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(self.rules, 1)
+        top.addWidget(self.clean_button, 0, Qt.AlignmentFlag.AlignTop)
         self.empty = label(tr("No versions yet."), tone="3")
         self.footer = small(label("", tone="3"))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
+        layout.addLayout(top)
         layout.addWidget(self.table)
         layout.addWidget(self.empty)
         layout.addWidget(self.footer)
@@ -182,6 +201,8 @@ class VersionsTab(QWidget):
             self._fill_row(row, version, older, flashes.get(version.id, []), locked)
         self._filling = False
         has_rows = bool(self._versions)
+        self.rules.setText(rules_text(owner.library.versions.keep_auto()))
+        self.clean_button.setEnabled(has_rows and not locked)
         self.table.setVisible(has_rows)
         self.empty.setVisible(not has_rows)
         self.footer.setVisible(has_rows)
@@ -274,6 +295,10 @@ class VersionsTab(QWidget):
             actions[name].setEnabled(not locked)
         actions["elf"].setEnabled(elf_entry(version) is not None)
         return menu, actions
+
+    def _clean_clicked(self) -> None:
+        if self._firmware is not None:
+            self.clean_requested.emit(self._firmware.id)
 
     def _double_clicked(self, row: int, _column: int) -> None:
         item = self.table.item(row, 0)

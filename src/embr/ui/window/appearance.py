@@ -87,9 +87,7 @@ class Appearance:
         menu = QMenu(self._window)
         menu.addAction(
             tr("Settings…"),
-            lambda: dialogs.settings(
-                self._window, self._window.context.paths, self._window.library
-            ),
+            self._settings,
         )
         menu.addAction(tr("Clean archive…"), self._window.library_actions.clean_archive)
         themes = menu.addMenu(tr("Theme"))
@@ -110,6 +108,11 @@ class Appearance:
         menu.addAction(tr("About Embr"), lambda: dialogs.about(self._window, esptool.__version__))
         button = self._window.topbar.menu_button
         menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))
+
+    def _settings(self) -> None:
+        window = self._window
+        dialogs.settings(window, window.context.paths, window.library)
+        window.changed()  # the Versions tab shows the number of versions kept
 
     def expand_log(self, on: bool) -> None:
         """The log takes the whole centre column (the workspace above it is hidden)."""

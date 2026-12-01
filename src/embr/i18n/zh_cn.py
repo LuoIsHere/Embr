@@ -783,8 +783,32 @@ TEXT: dict[str, str] = {
     "Back up this build…": "备份此构建…",
     "Backing up…": "正在备份…",
     "No versions yet.": "尚无版本。",
-    "1 version; deleting it would free {0}": "共 1 个版本；删除后可释放 {0}",
-    "{0} versions; deleting all would free {1}": "共 {0} 个版本；全部删除可释放 {1}",
+    "1 version · {0} used only by it": "1 个版本 · 独占 {0}",
+    "{0} versions · {1} used only by them": "{0} 个版本 · 独占 {1}",
+    "Automatic and CLI backups are kept up to the latest {0}; older ones are removed when a new version is created. Versions created by hand, pinned, renamed, with a note or flashed are never removed automatically.": (
+        "自动备份和 CLI 备份最多保留最近 {0} 个，创建新版本时删除更早的。"
+        "手动创建、已固定、改过名称、有备注或烧录过的版本不会被自动删除。"
+    ),
+    "Clean versions…": "清理版本…",
+    "Clean versions": "清理版本",
+    "Keep the latest {0}": "保留最近 {0} 个",
+    "Older than {0}": "早于 {0}",
+    "Marks": "标记",
+    "renamed": "改过名称",
+    "note": "有备注",
+    "flashed": "烧录过",
+    "No versions match.": "没有符合条件的版本。",
+    "1 version, {0} freed": "1 个版本，可回收 {0}",
+    "{0} versions, {1} freed": "{0} 个版本，可回收 {1}",
+    "1 pinned version is kept; unpin it first to remove it.": (
+        "1 个已固定的版本不会删除，取消固定后才能删除。"
+    ),
+    "{0} pinned versions are kept; unpin them first to remove them.": (
+        "{0} 个已固定的版本不会删除，取消固定后才能删除。"
+    ),
+    "Remove 1 version": "删除 1 个版本",
+    "Remove {0} versions": "删除 {0} 个版本",
+    "Automatic backups kept per firmware": "每个固件保留的自动备份数",
     "Back up this build": "备份此构建",
     "Back up": "备份",
     "The current build of <b>{0}</b> is copied into data/archive/ and added to its versions.": (

@@ -146,7 +146,9 @@ def test_rows_show_the_versions_newest_first(window: EmbrWindow, tmp_path: Path)
     assert _text(tab, 0, CHANGES) == "hello_esp32s3.bin"  # only the app changed
     assert _text(tab, 1, CHANGES) == ""  # the first version has nothing to compare with
     assert _text(tab, 0, FLASHED) == NO_FLASHES
-    assert tab.footer.text().startswith("2 versions; deleting all would free ")
+    assert tab.footer.text().startswith("2 versions · ") and tab.footer.text().endswith(
+        " used only by them"
+    )
 
 
 def test_name_note_and_pin_are_saved(window: EmbrWindow, tmp_path: Path) -> None:

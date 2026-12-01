@@ -530,6 +530,36 @@ class LibraryActions:
             return
         window.changed()
 
+    def clean_versions(self, firmware_id: str) -> None:
+        """Clean versions...: the versions the user chose to remove, and the archive files
+        only they used."""
+        window = self._window
+        try:
+            firmware = window.library.firmware(firmware_id)
+        except KeyError:
+            return
+        if window.is_locked(firmware_id) or firmware.read_only:
+            return
+        versions = window.library.versions
+
+        def candidates(keep: int | None, before: str | None) -> tuple[list[Version], list[Version]]:
+            return versions.clean_candidates(firmware_id, keep_latest=keep, before=before)
+
+        choices = dialogs.CleanChoices(
+            keep_auto=versions.keep_auto(),
+            flashed=set(window.context.versions.flash_counts(firmware_id)),
+            candidates=candidates,
+            freed_by=versions.freed_by,
+        )
+        chosen = dialogs.clean_versions(window, choices, date.today())
+        if not chosen:
+            return
+        versions.delete(chosen)
+        count = len(chosen)
+        what = "1 version" if count == 1 else f"{count} versions"
+        window.note("warning", f"[version] {firmware.name}: {what} removed")
+        window.changed()
+
     def _save_elf(self, version: Version) -> None:
         """Save ELF as...: the kept ELF under its original name, in the build folder."""
         window = self._window

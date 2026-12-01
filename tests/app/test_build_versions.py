@@ -848,3 +848,40 @@ def test_the_clean_up_reclaims_only_files_no_one_else_uses(
     _auto(rig)
     assert not context.archive.has(app.sha256)  # only #1 used this app image
     assert all(context.archive.has(sha) for sha in shared)  # #2 uses the rest
+
+
+# --- Clean versions... -----------------------------------------------------------------
+
+
+def test_clean_candidates(context: AppContext, tmp_path: Path, no_git: list[Path]) -> None:
+    rig = _rig(context, tmp_path)
+    first = _backup(rig)  # manual: Clean versions... may remove any version
+    second = _auto(rig)
+    context.versions.set_pinned(second.id, True)
+    third = _auto(rig)
+    fourth = _auto(rig)
+
+    removed, pinned = rig.versions.clean_candidates(rig.firmware_id, keep_latest=1)
+    assert ([v.id for v in removed], [v.id for v in pinned]) == (
+        [third.id, first.id],
+        [second.id],
+    )
+    assert rig.versions.clean_candidates(rig.firmware_id, keep_latest=10) == ([], [])
+    day = fourth.created_at[:10]
+    assert rig.versions.clean_candidates(rig.firmware_id, before=day) == ([], [])
+    later = (datetime.date.fromisoformat(day) + datetime.timedelta(days=1)).isoformat()
+    removed, pinned = rig.versions.clean_candidates(rig.firmware_id, before=later)
+    assert [v.id for v in removed] == [fourth.id, third.id, first.id]
+    with pytest.raises(ValueError):
+        rig.versions.clean_candidates(rig.firmware_id)
+
+
+def test_set_keep_auto_is_saved_within_its_bounds(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    rig = _rig(context, tmp_path)
+    rig.versions.set_keep_auto(500)
+    assert rig.versions.keep_auto() == 200
+    rig.versions.set_keep_auto(0)
+    assert rig.versions.keep_auto() == 1
+    assert "keep_auto = 1" in context.paths.settings.read_text(encoding="utf-8")

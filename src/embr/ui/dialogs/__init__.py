@@ -1,7 +1,14 @@
 """In-app dialogs: Esc closes, destructive buttons are red and say what they
 affect. One module per part of the window; everything is used through this package."""
 
-from embr.ui.dialogs.archive import archive_version, backup_build, clean_archive
+from embr.ui.dialogs.archive import (
+    CleanChoices,
+    archive_version,
+    backup_build,
+    clean_archive,
+    clean_versions,
+    version_marks,
+)
 from embr.ui.dialogs.base import (
     Dialog,
     Placement,
@@ -28,6 +35,7 @@ __all__ = [
     "PACKAGE_FILTER",
     "RELEASES",
     "REPOSITORY",
+    "CleanChoices",
     "Dialog",
     "IdfImport",
     "PioImport",
@@ -40,6 +48,7 @@ __all__ = [
     "ask_text",
     "backup_build",
     "clean_archive",
+    "clean_versions",
     "confirm",
     "erase_flash",
     "export_firmware",
@@ -56,4 +65,5 @@ __all__ = [
     "read_flash",
     "replace_ok",
     "settings",
+    "version_marks",
 ]

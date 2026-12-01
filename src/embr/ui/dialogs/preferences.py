@@ -4,19 +4,22 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
     QLineEdit,
+    QSpinBox,
     QWidget,
 )
 
 from embr.app.library import Library
 from embr.core.storage.paths import AppPaths
+from embr.core.versions import KEEP_AUTO_MAX, KEEP_AUTO_MIN
 from embr.i18n import tr
 from embr.ui.dialogs.base import Dialog
 from embr.ui.widgets import browse_row, label
 
 
 def settings(parent: QWidget, paths: AppPaths, library: Library) -> None:
-    """Program folder (read-only) and the global framework package path for PlatformIO
-    Arduino firmware (saved on Close; empty means auto-detect)."""
+    """Program folder (read-only), the global framework package path for PlatformIO
+    Arduino firmware (empty means auto-detect) and how many automatic versions the clean-up
+    keeps; saved on Close."""
     dialog = Dialog(parent, tr("Settings"), tr("Close"), danger=False)
     dialog.cancel.hide()
     package = QLineEdit(library.framework_pkg_default())
@@ -44,6 +47,11 @@ def settings(parent: QWidget, paths: AppPaths, library: Library) -> None:
         )
     )
     dialog.body.addLayout(row)
+    keep = QSpinBox()
+    keep.setRange(KEEP_AUTO_MIN, KEEP_AUTO_MAX)
+    keep.setValue(library.versions.keep_auto())
+    keep.setMaximumWidth(120)
+    dialog.field(tr("Automatic backups kept per firmware"), keep)
     folder = label(str(paths.root), mono=True, wrap=True)
     folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     dialog.field(tr("Program folder"), folder)
@@ -54,3 +62,5 @@ def settings(parent: QWidget, paths: AppPaths, library: Library) -> None:
     dialog.exec()
     if package.text().strip() != library.framework_pkg_default():
         library.set_framework_pkg_default(package.text())
+    if keep.value() != library.versions.keep_auto():
+        library.versions.set_keep_auto(keep.value())
