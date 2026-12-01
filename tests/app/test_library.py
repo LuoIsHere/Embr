@@ -1,10 +1,12 @@
 """app/library: use cases on projects, firmware and entries."""
 
 import os
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import tomli_w
 from app_testkit import (
     Clock,
     build_files,
@@ -38,6 +40,7 @@ from embr.core.firmware.files import FileState
 from embr.core.firmware.import_idf import BuildMissingError
 from embr.core.firmware.kinds import EntryKind
 from embr.core.firmware.model import (
+    FIRMWARE_SCHEMA_VERSION,
     AddressSource,
     BuildRef,
     Entry,
@@ -45,6 +48,7 @@ from embr.core.firmware.model import (
     Firmware,
     Source,
 )
+from embr.core.firmware.store import ReadOnlyError
 from embr.core.firmware.tracking import ResolveState, entry_key
 from embr.core.project import ProjectDefaults
 
@@ -724,3 +728,30 @@ def test_an_older_name_with_a_forbidden_character_stays_until_renamed(
     assert library.firmware(older.id).name == "S3/main"
     assert library.duplicate_firmware(older.id).name == "S3_main copy"
     assert library.rename_firmware(older.id, "S3 main").name == "S3 main"
+
+
+def test_backup_switches_are_saved_for_tracking_firmware_only(
+    context: AppContext, tmp_path: Path
+) -> None:
+    library, _ = _tracked(context)
+    tracked = library.import_idf(idf_project("esp32s3_hello", tmp_path / "hello"))
+    library.set_auto_snapshot(tracked.id, True)
+    library.set_keep_elf(tracked.id, True)
+    stored = context.firmware.get(tracked.id)
+    assert (stored.auto_snapshot, stored.keep_elf) == (True, True)
+    library.set_auto_snapshot(tracked.id, False)
+    assert not context.firmware.get(tracked.id).auto_snapshot
+
+    fixed = library.create_firmware("fixed")
+    with pytest.raises(ValueError, match="does not follow a build"):
+        library.set_auto_snapshot(fixed.id, True)
+    with pytest.raises(ValueError, match="does not follow a build"):
+        library.set_keep_elf(fixed.id, True)
+    assert not context.firmware.get(fixed.id).auto_snapshot
+
+    file = context.paths.firmwares / f"{tracked.id}.toml"
+    doc = tomllib.loads(file.read_text(encoding="utf-8"))
+    doc["schema_version"] = FIRMWARE_SCHEMA_VERSION + 1  # written by a newer Embr
+    file.write_text(tomli_w.dumps(doc), encoding="utf-8")
+    with pytest.raises(ReadOnlyError):
+        library.set_keep_elf(tracked.id, False)

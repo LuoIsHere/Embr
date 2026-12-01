@@ -363,3 +363,18 @@ def test_newer_firmware_is_read_only(store: FirmwareStore) -> None:
     with pytest.raises(ReadOnlyError):
         _reopen(store).save(loaded)
     assert file.read_bytes() == original
+
+
+def test_backup_switches_round_trip_and_are_written_only_when_on(store: FirmwareStore) -> None:
+    fw = store.create("Tracked")
+    store.save(fw)
+    doc = tomllib.loads((store.directory / f"{fw.id}.toml").read_text(encoding="utf-8"))
+    assert "auto_snapshot" not in doc and "keep_elf" not in doc  # older files look the same
+    loaded = _reopen(store).get(fw.id)
+    assert (loaded.auto_snapshot, loaded.keep_elf) == (False, False)
+
+    loaded.auto_snapshot = True
+    loaded.keep_elf = True
+    store.save(loaded)
+    again = _reopen(store).get(fw.id)
+    assert (again.auto_snapshot, again.keep_elf) == (True, True)

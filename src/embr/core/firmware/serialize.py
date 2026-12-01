@@ -90,6 +90,10 @@ def firmware_to_doc(fw: Firmware) -> Document:
     doc["flash"] = {"mode": fw.flash.mode, "freq": fw.flash.freq, "size": fw.flash.size}
     doc["reset"] = {"before": fw.before, "after": fw.after}
     doc["erase_all"] = fw.erase_all
+    if fw.auto_snapshot:
+        doc["auto_snapshot"] = True
+    if fw.keep_elf:
+        doc["keep_elf"] = True
     if fw.build_ref is not None:
         ref: Document = {"path": fw.build_ref.path}
         if fw.build_ref.env is not None:
@@ -147,6 +151,8 @@ def firmware_from_doc(doc: Document) -> Firmware:
             for key in overrides
             if (value := doc_table(overrides, key)) is not None
         },
+        auto_snapshot=doc_bool(doc, "auto_snapshot"),
+        keep_elf=doc_bool(doc, "keep_elf"),
         last_resolved=doc_table(doc, "last_resolved"),
         created_at=doc_str(doc, "created_at"),
         updated_at=doc_str(doc, "updated_at"),

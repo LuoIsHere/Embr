@@ -11,7 +11,11 @@ import pytest
 from embr.core.history import FlashRecord, History, Operation, RecordResult
 from embr.core.storage.database import open_database
 from embr.core.storage.ids import new_id
+from embr.core.storage.settings import Settings
 from embr.core.versions import (
+    KEEP_AUTO_DEFAULT,
+    KEEP_AUTO_MAX,
+    KEEP_AUTO_MIN,
     Origin,
     Version,
     VersionDraft,
@@ -21,6 +25,7 @@ from embr.core.versions import (
     base_name,
     default_name,
     is_renamed,
+    keep_auto,
 )
 
 FW = "01JC00000000000000000000F1"
@@ -345,3 +350,23 @@ def test_project_and_arduino_version_are_kept(
     stored = store.get(version.id)
     assert stored is not None
     assert (stored.params.project, stored.params.arduino_version) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (None, KEEP_AUTO_DEFAULT),
+        ("5", 5),
+        (" 7 ", 7),
+        ("many", KEEP_AUTO_DEFAULT),
+        ("2.5", KEEP_AUTO_DEFAULT),
+        ("0", KEEP_AUTO_MIN),
+        ("-3", KEEP_AUTO_MIN),
+        ("1000", KEEP_AUTO_MAX),
+    ],
+)
+def test_keep_auto(tmp_path: Path, stored: str | None, expected: int) -> None:
+    settings = Settings(tmp_path / "settings.ini", tmp_path / "backup")
+    if stored is not None:
+        settings.set("versions", "keep_auto", stored)
+    assert keep_auto(settings) == expected

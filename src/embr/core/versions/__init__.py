@@ -18,6 +18,13 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from embr.core.storage.ids import new_id
+from embr.core.storage.settings import Settings
+
+VERSIONS_SECTION = "versions"
+KEEP_AUTO_KEY = "keep_auto"
+KEEP_AUTO_DEFAULT = 20
+KEEP_AUTO_MIN = 1
+KEEP_AUTO_MAX = 200
 
 
 class Origin(StrEnum):
@@ -131,6 +138,18 @@ def is_renamed(version: Version) -> bool:
     computed from the stored fields, so no default name has to be stored."""
     base = base_name(version.git_describe, version.shown_app_version, version.created_at)
     return version.name not in (base, f"{base} ({second(version.created_at)})")
+
+
+def keep_auto(settings: Settings) -> int:
+    """settings.ini [versions] keep_auto: how many automatic and CLI versions of a firmware
+    the automatic clean-up keeps. KEEP_AUTO_DEFAULT when missing or not a whole number; a
+    number outside KEEP_AUTO_MIN..KEEP_AUTO_MAX is moved to the nearest bound."""
+    text = settings.get(VERSIONS_SECTION, KEEP_AUTO_KEY)
+    try:
+        value = int(text.strip()) if text is not None else KEEP_AUTO_DEFAULT
+    except ValueError:
+        return KEEP_AUTO_DEFAULT
+    return min(max(value, KEEP_AUTO_MIN), KEEP_AUTO_MAX)
 
 
 def minute(created_at: str) -> str:

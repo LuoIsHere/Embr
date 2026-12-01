@@ -690,6 +690,22 @@ class Library:
         self._tracker.invalidate(firmware_id)
         return firmware
 
+    def set_auto_snapshot(self, firmware_id: str, on: bool) -> Firmware:
+        """Turn automatic backup of new builds on or off, and save. ValueError for a fixed
+        firmware; store.ReadOnlyError for one written by a newer Embr."""
+        firmware = self._tracking(firmware_id)
+        firmware.auto_snapshot = on
+        self._save(firmware)
+        return firmware
+
+    def set_keep_elf(self, firmware_id: str, on: bool) -> Firmware:
+        """Turn storing the app ELF with each version on or off, and save. ValueError for a
+        fixed firmware; store.ReadOnlyError for one written by a newer Embr."""
+        firmware = self._tracking(firmware_id)
+        firmware.keep_elf = on
+        self._save(firmware)
+        return firmware
+
     def mismatches(self, info: InfoEvent) -> dict[str, str]:
         """Firmware that do not fit the identified chip, by id, with the reason: no MCU of
         the firmware fits the chip and its revision (app.chips.fits()), or an enabled entry
@@ -1005,6 +1021,12 @@ class Library:
 
     def _read(self, entry: Entry) -> bytes:
         return read_entry(entry, self._ctx.paths.archive, self._ctx.files)
+
+    def _tracking(self, firmware_id: str) -> Firmware:
+        firmware = self._ctx.firmware.get(firmware_id)
+        if not firmware.source.tracking:
+            raise ValueError(f"{firmware.name} does not follow a build")
+        return firmware
 
     def _save(self, firmware: Firmware) -> None:
         self._ctx.firmware.save(firmware)

@@ -122,6 +122,10 @@ class Firmware:
         default_factory=lambda: dict[str, EntryOverride]()
     )
     """Tracking firmware: keyed by "<kind>:<file name in the build output>"."""
+    auto_snapshot: bool = False
+    """Tracking firmware: back up each new build the GUI checks. Ignored for fixed firmware."""
+    keep_elf: bool = False
+    """Tracking firmware: store the app ELF with each version. Ignored for fixed firmware."""
     last_resolved: Document | None = None
     created_at: str = ""
     updated_at: str = ""
