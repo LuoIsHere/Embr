@@ -67,6 +67,13 @@ class Output:
         self._out = out or sys.stdout
         self._err = err or sys.stderr
 
+    def raw(self, text: str) -> int:
+        """The command succeeded and its output is a document (skill show): `text` as it is,
+        with or without --json."""
+        self._out.write(text)
+        self._out.flush()
+        return EXIT_CODES["ok"]
+
     def result(self, data: Mapping[str, Any], text: str) -> int:
         """The command succeeded: `data` with --json, else `text` (nothing when empty)."""
         if self.as_json:
