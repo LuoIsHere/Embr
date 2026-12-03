@@ -32,7 +32,11 @@ REQUIRED = (
     "TRADEMARKS.md",
     BUILD_TXT,
     "_internal/embr/resources/esptool.cfg",
+    "skills/embr/SKILL.md",
+    "skills/embr/INSTALL.md",
 )
+SKILL = f"# Embr\n\n- Skill version: {__version__} (set by the authors).\n".encode()
+INSTALL = b"# Installing the Embr skill\n"
 EXE = b"MZ synthetic exe"
 CLI_EXE = b"MZ synthetic console exe"
 
@@ -47,8 +51,15 @@ def _load() -> Any:
 
 
 @pytest.fixture
-def vr() -> Any:
-    return _load()
+def vr(tmp_path: Path) -> Any:
+    """The script, with the repository's skill files replaced by SKILL and INSTALL."""
+    module = _load()
+    skills = tmp_path / "repository_skills"
+    skills.mkdir()
+    (skills / "SKILL.md").write_bytes(SKILL)
+    (skills / "INSTALL.md").write_bytes(INSTALL)
+    module.SKILLS = skills
+    return module
 
 
 def _members() -> dict[str, bytes]:
@@ -65,6 +76,8 @@ def _members() -> dict[str, bytes]:
         BUILD_TXT: b"2026-11-01 08:12 UTC\n",
         "_internal/embr/resources/esptool.cfg": b"[esptool]\n",
         "_internal/base_library.zip": b"PK",
+        "skills/embr/SKILL.md": SKILL,
+        "skills/embr/INSTALL.md": INSTALL,
     }
 
 
@@ -123,6 +136,7 @@ def test_names_and_required_files(vr: Any) -> None:
     assert vr.NAME == NAME
     assert set(vr.REQUIRED) == set(REQUIRED)
     assert vr.SCRIPTS == REPO / "scripts"
+    assert _load().SKILLS == REPO / "src" / "embr" / "resources" / "skills" / "embr"
     assert (vr.SCRIPTS / "check_frozen_worker.py").is_file()
 
 
@@ -266,6 +280,56 @@ def test_check_refuses_notices_without_the_full_texts(
     problems = vr.check(_package(tmp_path, _with("THIRD_PARTY_NOTICES", text)))
     assert len(problems) == 1, problems
     assert "THIRD_PARTY_NOTICES" in problems[0]
+
+
+@pytest.mark.parametrize("file", ["SKILL.md", "INSTALL.md"])
+def test_check_refuses_skill_files_unlike_the_repository(
+    vr: Any, tmp_path: Path, file: str, no_extract: None
+) -> None:
+    path = f"skills/embr/{file}"
+    changed = _members()[path] + b"edited\n"
+    assert vr.check(_package(tmp_path, _with(path, changed))) == [
+        f"{path} differs from the repository"
+    ]
+
+
+def _skill_version(vr: Any, text: bytes) -> dict[str, bytes]:
+    """Members whose template (and so the repository's) holds `text`."""
+    (vr.SKILLS / "SKILL.md").write_bytes(text)
+    return _with("skills/embr/SKILL.md", text)
+
+
+def test_check_accepts_a_skill_version_below_this_embr(
+    vr: Any, tmp_path: Path, no_extract: None
+) -> None:
+    members = _skill_version(vr, b"- Skill version: 0.0.1 (older).\n")
+    assert vr.check(_package(tmp_path, members)) == []
+
+
+def test_check_refuses_a_skill_version_above_this_embr(
+    vr: Any, tmp_path: Path, no_extract: None
+) -> None:
+    major = int(__version__.split(".")[0]) + 1
+    members = _skill_version(vr, f"- Skill version: {major}.0.0 (newer).\n".encode())
+    assert vr.check(_package(tmp_path, members)) == [
+        f"Skill version {major}.0.0 is above Embr {__version__}"
+    ]
+
+
+@pytest.mark.parametrize("text", [b"# Embr\n", SKILL + SKILL], ids=["none", "two"])
+def test_check_wants_one_skill_version_line(
+    vr: Any, tmp_path: Path, text: bytes, no_extract: None
+) -> None:
+    problems = vr.check(_package(tmp_path, _skill_version(vr, text)))
+    assert len(problems) == 1, problems
+    assert "Skill version lines" in problems[0]
+
+
+def test_check_refuses_a_skill_copy_in_internal(vr: Any, tmp_path: Path, no_extract: None) -> None:
+    members = _with("_internal/embr/resources/skills/embr/SKILL.md", SKILL)
+    problems = vr.check(_package(tmp_path, members))
+    assert len(problems) == 1, problems
+    assert problems[0].startswith("skill files in _internal/")
 
 
 def test_check_refuses_a_missing_checksum(vr: Any, tmp_path: Path, no_extract: None) -> None:
@@ -495,9 +559,14 @@ def test_script_exit_codes(tmp_path: Path) -> None:
 
     usage = run()
     assert usage.returncode == 2 and usage.stdout.startswith("usage:")
-    archive = _package(tmp_path, checksum=False)
+    skills = REPO / "src" / "embr" / "resources" / "skills" / "embr"
+    real = {f"skills/embr/{n}": (skills / n).read_bytes() for n in ("SKILL.md", "INSTALL.md")}
+    archive = _package(tmp_path, {**_members(), **real}, checksum=False)
     failed = run(str(archive))
     assert failed.returncode == 1
-    assert failed.stdout == f"FAIL: {ZIP_NAME}.sha256 missing\n"
+    # before the release commit raises __version__, the Skill version may be above it
+    lines = failed.stdout.splitlines()
+    assert lines[-1] == f"FAIL: {ZIP_NAME}.sha256 missing", lines
+    assert all("Skill version" in line for line in lines[:-1]), lines
     absent = run(str(tmp_path / "nothing" / ZIP_NAME))
     assert absent.returncode == 1 and "not found" in absent.stdout

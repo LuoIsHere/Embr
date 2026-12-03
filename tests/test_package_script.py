@@ -449,8 +449,14 @@ def repo(pr: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Repo:
         top_level=("embrtestfoo",),
     )
     _on_path(monkeypatch, site)
+    skills = root / "src" / "embr" / "resources" / "skills" / "embr"
+    skills.mkdir(parents=True)
+    (skills / "SKILL.md").write_bytes(b"# Embr\n\n{{EMBR_CLI}}\n")
+    (skills / "INSTALL.md").write_bytes(b"# Installing\r\n")
+    (skills / "NOTES.md").write_bytes(b"not shipped\n")
     release = root / "dist" / "release"
     monkeypatch.setattr(pr, "REPO", root)
+    monkeypatch.setattr(pr, "SKILLS", skills)
     monkeypatch.setattr(pr, "DIST", dist)
     monkeypatch.setattr(pr, "RELEASE", release)
     monkeypatch.setattr(pr, "ANALYSIS", toc)
@@ -494,6 +500,8 @@ def test_main_packages_the_release(
             "TRADEMARKS.md",
             "ESPTOOL.txt",
             "THIRD_PARTY_NOTICES",
+            "skills/embr/SKILL.md",
+            "skills/embr/INSTALL.md",
         )
     }
     assert files == expected
@@ -508,6 +516,9 @@ def test_main_packages_the_release(
     assert read[f"{NAME}/embr-cli.exe"] == b"MZ fake console exe"
     for copied in ("LICENSE", "README.md", "CHANGELOG.md", "TRADEMARKS.md"):
         assert read[f"{NAME}/{copied}"] == (repo.root / copied).read_bytes(), copied
+    skills = repo.root / "src" / "embr" / "resources" / "skills" / "embr"
+    for skill_file in ("SKILL.md", "INSTALL.md"):  # byte for byte, line endings kept
+        assert read[f"{NAME}/skills/embr/{skill_file}"] == (skills / skill_file).read_bytes()
 
     notices = read[f"{NAME}/THIRD_PARTY_NOTICES"]
     assert not _bare_lf(notices), "THIRD_PARTY_NOTICES is not CRLF throughout"
@@ -670,6 +681,7 @@ def test_script_paths_point_into_the_repository(pr: Any) -> None:
     assert pr.DIST == REPO / "dist" / "Embr"
     assert pr.RELEASE == REPO / "dist" / "release"
     assert pr.ANALYSIS == REPO / "build" / "Embr" / "PYZ-00.toc"
+    assert pr.SKILLS == REPO / "src" / "embr" / "resources" / "skills" / "embr"
     assert pr.PACKAGE_NAME == NAME == f"embr_{__version__}_windows_x64"
     for name in pr.COPIED:
         assert (REPO / name).is_file(), name

@@ -12,8 +12,8 @@ from embr.cli import build_parser, skill
 from embr.cli.output import CliError
 
 REPO = Path(__file__).resolve().parents[2]
-NAMES = ("SKILL.md", "INSTALL.md")
-SKILL_VERSION = re.compile(r"^- Skill version: (\d+\.\d+\.\d+) ", re.MULTILINE)
+NAMES = skill.SKILL_FILES
+SKILL_VERSION = skill.SKILL_VERSION
 VERSION = re.compile(r"\b\d+\.\d+\.\d+\b")
 ABSOLUTE = re.compile(r"\b[A-Za-z]:[\\/]|/Users/|/home/")
 SPAN = re.compile(r"`([^`\n]+)`")

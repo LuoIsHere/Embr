@@ -4,6 +4,7 @@ else the package resource; the agent saves the output as its own skill file (Emb
 nothing outside its folder). Nothing in the data folder is opened."""
 
 import argparse
+import re
 import sys
 from importlib.resources import files
 from importlib.resources.abc import Traversable
@@ -17,7 +18,12 @@ SKILL_DIR = ("skills", "embr")
 """Where the skill files are: below the program folder when frozen, below embr.resources
 when run from source."""
 TEMPLATE = "SKILL.md"
+SKILL_FILES = (TEMPLATE, "INSTALL.md")
+"""The files of the skill; the release package carries them in skills/embr/."""
 PLACEHOLDERS = ("{{EMBR_DIR}}", "{{EMBR_CLI}}", "{{EMBR_VERSION}}")
+SKILL_VERSION = re.compile(r"^- Skill version: (\d+\.\d+\.\d+) ", re.MULTILINE)
+"""The version of the skill text, written by hand in the template (not a placeholder);
+it changes only when the text does, so an agent can tell its own edits from new text."""
 
 
 def add(command: AddCommand) -> None:

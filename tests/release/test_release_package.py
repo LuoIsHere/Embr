@@ -206,6 +206,32 @@ def test_zip_layout(package: Package) -> None:
     assert not (kit.SRC / "embr" / "resources" / "build.txt").exists(), "build.txt in src/"
 
 
+def test_skill_runs_from_the_extracted_cli(package: Package) -> None:
+    """skills/embr/ holds the repository's files (and _internal/ no copy); the extracted
+    embr-cli.exe fills the template in with its own folder, path and version."""
+    skills = kit.SRC / "embr" / "resources" / "skills" / "embr"
+    for name in ("SKILL.md", "INSTALL.md"):
+        assert package.read(f"skills/embr/{name}") == (skills / name).read_bytes(), name
+    assert not [n for n in package.names if "/_internal/" in n and "/skills/" in n]
+    cli = package.folder / "embr-cli.exe"
+    data = package.folder / "data"
+    had_data = data.exists()  # other tests may run Embr.exe here first
+    done = subprocess.run(
+        [str(cli), "skill", "show"],
+        cwd=package.folder,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    text = done.stdout.decode("utf-8")
+    assert "{{" not in text
+    assert f"`{package.folder.resolve().as_posix()}`" in text
+    assert f'"{cli.resolve().as_posix()}"' in text
+    assert f"Embr `{__version__}`" in text
+    assert data.exists() == had_data, "skill show created the data folder"
+
+
 def test_build_time_is_the_packaging_time_in_utc(package: Package) -> None:
     text = package.read(BUILD_TXT).decode("utf-8")
     match = re.fullmatch(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC\r?\n?", text)

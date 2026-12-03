@@ -2,7 +2,8 @@
 holding the folder of the same name with Embr.exe, embr-cli.exe, _internal/, LICENSE,
 THIRD_PARTY_NOTICES
 (the list from the repository plus the full license texts of everything bundled),
-ESPTOOL.txt, README.md, CHANGELOG.md and TRADEMARKS.md;
+ESPTOOL.txt, README.md, CHANGELOG.md, TRADEMARKS.md and the agent skill in skills/embr/
+(the template and INSTALL.md, only there: not in _internal/);
 next to it <zip name>.sha256 ("<hash>  <name>").
 
     uv run python scripts/package_release.py [--skip-build]
@@ -27,6 +28,7 @@ import esptool
 
 from embr import __version__
 from embr.cli import PROG
+from embr.cli.skill import SKILL_DIR, SKILL_FILES
 
 REPO = Path(__file__).resolve().parents[1]
 DIST = REPO / "dist" / "Embr"
@@ -35,6 +37,7 @@ ANALYSIS = REPO / "build" / "Embr" / "PYZ-00.toc"
 LICENSES = Path(__file__).resolve().parent / "licenses"
 """License texts the bundled packages do not ship themselves."""
 FONT_LICENSE = REPO / "src" / "embr" / "resources" / "fonts" / "LICENSE_Fonts"
+SKILLS = REPO.joinpath("src", "embr", "resources", *SKILL_DIR)
 COPIED = ("LICENSE", "README.md", "CHANGELOG.md", "TRADEMARKS.md")
 LICENSE_FILE = re.compile(r"(LICEN[CS]E|COPYING|NOTICE)", re.IGNORECASE)
 RULE = "=" * 78
@@ -80,6 +83,10 @@ def main() -> int:
     shutil.copytree(DIST, stage)
     for file in COPIED:
         shutil.copy2(REPO / file, stage / file)
+    skills = stage.joinpath(*SKILL_DIR)
+    skills.mkdir(parents=True)
+    for file in SKILL_FILES:
+        shutil.copy2(SKILLS / file, skills / file)
     write_text(stage / "THIRD_PARTY_NOTICES", listed.rstrip() + "\n\n" + license_texts(bundled))
     write_text(stage / "ESPTOOL.txt", esptool_note())
 
