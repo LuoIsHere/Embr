@@ -15,6 +15,7 @@ from typing import NoReturn
 
 from embr.cli import (
     board,
+    entries,
     firmware,
     imports,
     info,
@@ -61,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     imports.add(command)
     projects.add(command)
     firmware.add(command)
+    entries.add(command)
     skill.add(command)
     return parser
 
