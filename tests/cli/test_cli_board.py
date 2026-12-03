@@ -15,7 +15,7 @@ from embr.app.context import open_context
 from embr.cli import board, select
 from embr.core.flasher import runner
 from embr.core.flasher.checks import CHIP, CheckLevel, SecurityState
-from embr.core.flasher.plan import FlashPlan, IdentifyPlan
+from embr.core.flasher.plan import ErasePlan, FlashPlan, IdentifyPlan
 from embr.core.flasher.protocol import (
     CheckEvent,
     EntryEvent,
@@ -28,7 +28,7 @@ from embr.core.flasher.protocol import (
     Task,
     encode_event,
 )
-from embr.core.history import FlashRecord, RecordResult
+from embr.core.history import FlashRecord, Operation, RecordResult
 from embr.core.serial import ConnectionType, PortInfo
 from embr.core.storage.lock import FileLock, is_locked
 from embr.core.storage.paths import AppPaths, port_lock_path
@@ -246,3 +246,34 @@ def test_ctrl_c_cancels_the_job_and_frees_the_port(
     assert record.result == RecordResult.CANCELLED
     assert not is_locked(port_lock_path(root, "COM7"))
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler  # given back
+
+
+ERASED: list[Event] = [INFO, ResultEvent(ResultStatus.OK, "erased")]
+
+
+def test_erase_needs_all_and_yes(run: Callable[..., Ran], root: AppPaths, worker: Worker) -> None:
+    for args in ((), ("--all",), ("--yes",)):
+        ran = run("erase", "--port", "COM7", *args, "--json")
+        assert (ran.code, ran.json["error"]["code"]) == (2, "usage"), args
+    assert worker.tasks == [] and _records(root) == []
+
+
+def test_erase(run: Callable[..., Ran], root: AppPaths, worker: Worker) -> None:
+    worker.flash = ERASED
+    ran = run("erase", "--port", "COM7", "--all", "--yes")
+    assert ran.code == 0, ran.err
+    first, second = ran.out.splitlines()
+    assert first.startswith(f"Erased the flash of COM7 (esp32s3 v0.2, {MAC}) in ")
+    assert second.startswith("Record ") and second.endswith(".cli.log")
+    (task,) = worker.tasks
+    assert isinstance(task, ErasePlan)
+    (record,) = _records(root)
+    assert (record.operation, record.origin, record.result) == (
+        Operation.ERASE,
+        "cli",
+        RecordResult.OK,
+    )
+    data = run("erase", "--port", "COM7", "--all", "--yes", "--json").json["data"]
+    assert (data["port"], data["chip"], data["mac"]) == ("COM7", "esp32s3", MAC)
+    assert data["command"].startswith("esptool ") and "erase" in data["command"]
+    assert data["record_id"] != record.id and data["log_file"].endswith(".cli.log")

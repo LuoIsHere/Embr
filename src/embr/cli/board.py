@@ -1,4 +1,4 @@
-"""`identify` and `flash`: jobs on a board, through the same Operations as the GUI (port
+"""`identify`, `flash` and `erase`: jobs on a board, through the same Operations as the GUI (port
 lock, checks, records with origin "cli", logs/YYYY-MM-DD.cli.log). Worker events come on a
 background thread; a queue hands them to this thread, as Qt does in the GUI. Ctrl+C
 cancels the job and waits for it to end, so the port and its lock are released."""
@@ -25,7 +25,7 @@ from embr.core.flasher.protocol import (
     LogLevel,
     encode_event,
 )
-from embr.core.history import RecordResult
+from embr.core.history import FlashRecord, RecordResult
 from embr.core.serial import PortInfo, default_baud
 
 PUMP_WAIT_S = 0.2
@@ -39,6 +39,13 @@ def add(command: AddCommand) -> None:
     flash = command("flash", "flash the current build of a firmware, or a stored version")
     add_flash_options(flash)
     flash.set_defaults(run=run_flash)
+    erase = command("erase", "erase the whole flash of a board (both --all and --yes needed)")
+    erase.add_argument("--port", required=True, metavar="PORT", help="serial port, e.g. COM7")
+    erase.add_argument("--all", required=True, action="store_true", help="the whole flash")
+    erase.add_argument(
+        "--yes", required=True, action="store_true", help="confirm: everything on it is lost"
+    )
+    erase.set_defaults(run=run_erase)
 
 
 class Job:
@@ -120,6 +127,19 @@ def _started(start: Callable[[], None], port: PortInfo) -> None:
         ) from exc
     except PlanError as exc:
         raise CliError("not_flashable", str(exc), status="refused", state=None) from exc
+
+
+def _record_fields(outcome: JobOutcome) -> dict[str, Any]:
+    """The record of a job, for the output and for the error of a job that failed."""
+    if not outcome.record_id:
+        return {}
+    return {"record_id": outcome.record_id, "log_file": f"logs/{outcome.log_file}"}
+
+
+def _board_text(record: FlashRecord) -> str:
+    """ "esp32s3 v0.2, aa:bb:cc:dd:ee:ff", as far as the record knows the board."""
+    chip = f"{record.chip_detected or ''} {record.chip_revision or ''}".strip()
+    return ", ".join(x for x in (chip, record.mac or "") if x)
 
 
 def _ended(job: Job, outcome: JobOutcome, record: dict[str, Any]) -> None:
@@ -205,11 +225,7 @@ def run_flash(options: argparse.Namespace, out: Output) -> int:
         _started(lambda: ops.flash_firmware(firmware, port, baud, job, version_id=version_id), port)
         out.progress(f"[flash] {firmware.name} to {port.device}")
         outcome = job.wait(ops)
-        record = (
-            {"record_id": outcome.record_id, "log_file": f"logs/{outcome.log_file}"}
-            if outcome.record_id
-            else {}
-        )
+        record = _record_fields(outcome)
         _ended(job, outcome, record)
         assert outcome.record_id is not None
         stored = data.context.history.get(outcome.record_id)
@@ -239,16 +255,38 @@ def run_flash(options: argparse.Namespace, out: Output) -> int:
             ],
         }
         which = f"{firmware.name} #{version.seq}" if version is not None else firmware.name
-        board = ", ".join(
-            x
-            for x in (
-                f"{stored.chip_detected or ''} {stored.chip_revision or ''}".strip(),
-                stored.mac or "",
-            )
-            if x
-        )
         text = (
-            f"Flashed {which} to {port.device} ({board}) in {stored.duration_ms / 1000:.1f} s\n"
+            f"Flashed {which} to {port.device} ({_board_text(stored)}) in "
+            f"{stored.duration_ms / 1000:.1f} s\n"
+            f"Record {outcome.record_id} in logs/{outcome.log_file}"
+        )
+        return out.result(result, text)
+
+
+def run_erase(options: argparse.Namespace, out: Output) -> int:
+    with session.data() as data:
+        port = port_of(options.port)
+        job = Job(out)
+        ops = _operations(data, job, IdentifyMemory())
+        _started(lambda: ops.erase(port, job), port)
+        out.progress(f"[erase] the whole flash of {port.device}")
+        outcome = job.wait(ops)
+        record = _record_fields(outcome)
+        _ended(job, outcome, record)
+        assert outcome.record_id is not None
+        stored = data.context.history.get(outcome.record_id)
+        result = {
+            **record,
+            "port": port.device,
+            "chip": stored.chip_detected,
+            "revision": stored.chip_revision,
+            "mac": stored.mac,
+            "duration_ms": stored.duration_ms,
+            "command": stored.command,
+        }
+        text = (
+            f"Erased the flash of {port.device} ({_board_text(stored)}) in "
+            f"{stored.duration_ms / 1000:.1f} s\n"
             f"Record {outcome.record_id} in logs/{outcome.log_file}"
         )
         return out.result(result, text)
