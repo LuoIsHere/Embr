@@ -37,6 +37,16 @@ def posix(path: str | PurePath) -> str:
     return Path(path).as_posix() if str(path) else ""
 
 
+def size_text(size: int) -> str:
+    """1310720 -> "1.25 MB", 8192 -> "8 KB", 512 -> "512 B" (binary units, as the window
+    writes sizes)."""
+    for unit, factor in (("MB", 1024 * 1024), ("KB", 1024)):
+        if size >= factor:
+            value = f"{size / factor:.2f}".rstrip("0").rstrip(".")
+            return f"{value} {unit}"
+    return f"{size} B"
+
+
 def display_width(text: str) -> int:
     """Columns `text` takes in a terminal: wide East Asian characters count two."""
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)

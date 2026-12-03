@@ -454,6 +454,22 @@ def test_files_another_firmwares_version_uses_are_not_reclaimed(
         assert context.archive.has(entry.sha256)
 
 
+def test_space_freed_by_deleting_firmware_together(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    one = _rig(context, tmp_path, "one")
+    other = _rig(context, tmp_path, "other")  # the same sample: the same files
+    version = _backup(one)
+    _backup(other)
+    every = sum({e.sha256: e.size for e in version.entries}.values())
+    assert one.versions.freed_by_deleting([one.firmware_id]) == 0  # the other keeps them
+    both = [one.firmware_id, other.firmware_id]
+    assert one.versions.freed_by_deleting([*both, "unknown"]) == every > 0
+    for firmware_id in both:
+        one.library.delete_firmware(firmware_id)
+    assert list(context.archive.files()) == []
+
+
 def test_clean_archive_keeps_version_files(
     context: AppContext, tmp_path: Path, no_git: list[Path]
 ) -> None:

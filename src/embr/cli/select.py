@@ -245,6 +245,20 @@ def project_named(data: Data, spec: str) -> Project | None:
     return matches[0] if matches else None
 
 
+def existing_project(data: Data, spec: str) -> Project:
+    """project_named(), CliError not_found (exit code 2, every project as a candidate) when
+    there is none."""
+    found = project_named(data, spec)
+    if found is None:
+        raise CliError(
+            "not_found",
+            f"No project is named {spec}.",
+            status="usage",
+            candidates=[{"id": p.id, "name": p.name} for p in data.context.projects.all()],
+        )
+    return found
+
+
 @dataclass
 class Placement:
     """Where new firmware go: a project (None: standalone) and a group in it, made when

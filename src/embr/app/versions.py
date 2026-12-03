@@ -39,7 +39,14 @@ from embr.app.context import AppContext
 from embr.app.flashplan import PlanError
 from embr.app.tracking import STATE_TEXT, BuildChangedError, Tracker, TrackStatus
 from embr.core import vcs
-from embr.core.firmware.files import archive_ref, entry_file, is_blank, local_file, path_key
+from embr.core.firmware.files import (
+    archive_ref,
+    archived_sha,
+    entry_file,
+    is_blank,
+    local_file,
+    path_key,
+)
 from embr.core.firmware.image_header import read_image_header
 from embr.core.firmware.import_idf import IdfBuildError, read_build
 from embr.core.firmware.import_pio import EnvRef, Framework, arduino_version, framework_of
@@ -406,6 +413,26 @@ class BuildVersions:
             for e in v.entries
         }
         kept = firmware_references(self._ctx) | self._ctx.versions.referenced(besides=firmware_id)
+        return sum(size for sha, size in sizes.items() if sha not in kept)
+
+    def freed_by_deleting(self, firmware_ids: Iterable[str]) -> int:
+        """Bytes deleting all of these firmware would free: the files their versions use
+        that no other firmware's entry or version refers to (forget_firmware() for each)."""
+        gone = set(firmware_ids)
+        sizes = {
+            e.sha256: e.size
+            for firmware_id in gone
+            for v in self._ctx.versions.for_firmware(firmware_id)
+            for e in v.entries
+        }
+        others = [f for f in self._ctx.firmware.all() if f.id not in gone]
+        kept = {sha for f in others for e in f.entries if (sha := archived_sha(e)) is not None}
+        kept |= {
+            e.sha256
+            for f in others
+            for v in self._ctx.versions.for_firmware(f.id)
+            for e in v.entries
+        }
         return sum(size for sha, size in sizes.items() if sha not in kept)
 
     def freed_by(self, version_ids: Iterable[str]) -> int:
