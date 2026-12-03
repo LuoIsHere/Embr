@@ -1,6 +1,6 @@
 ---
 name: embr
-description: Flash ESP32 firmware and manage the firmware library of Embr, a portable ESP flashing tool, from the command line. Use when the user asks to flash, identify or check an ESP board, to look up firmware or build versions kept in Embr, or to back up a build into Embr.
+description: Flash ESP32 firmware and manage the firmware library of Embr, a portable ESP flashing tool, from the command line. Use when the user asks to flash, identify, check, read or erase an ESP board, to look up firmware, build versions or past flashes kept in Embr, to back up a build into Embr, or to organize the firmware library.
 ---
 
 # Embr
@@ -50,12 +50,15 @@ Some `error.code` values need more than that:
 - `failed` while opening the port (access denied, port busy): usually a serial monitor has the port open. Ask the user to close it.
 - `version_mismatch`: the data was written by another Embr version. Ask the user to open the Embr window once.
 - `backup_abandoned`: another Embr process removed a file the backup reused. Run `snapshot` again.
+- `firmware_busy`: an Embr process is flashing that firmware (`error.port`). Wait until the flash has finished, then run the command again. Do not retry in a loop.
+- `exists`: the output file is there already. Ask the user before adding `--force`.
+- `already_tracked`: Embr follows that build already, as `error.firmware`. Use that firmware.
 
 ## Rules
 
-- Never erase the whole flash (`--erase-all`) unless the user asked for it.
+- Never erase the whole flash (`erase`, or `--erase-all` when flashing) unless the user asked for it.
 - Do not change files in the Embr folder yourself; use the command line.
-- Before anything that deletes, show the user what will be deleted and wait for their consent.
+- Before anything that deletes, show the user what will be deleted and wait for their consent: run the command with `--dry-run` first, show its result, and add `--yes` only after the user agreed.
 - Before renaming several things, show the user a table of old and new names first. Afterwards, check the result with `list`.
 
 ## Backups
@@ -63,6 +66,26 @@ Some `error.code` values need more than that:
 `snapshot FW --json` stores the current build as a numbered version (nothing new when the content is unchanged). Before a snapshot, either ask the user for a note, or write a one-line note from the project's progress (the latest commit message, the change just made) and pass it with `--note`. Tell the user which note you used.
 
 When `data.created` is false, the build equals an existing version (`data.version`): nothing was stored and the note was not saved. Tell the user so, with that version's number.
+
+## More board work
+
+- `records --json`: past flashes, erases and reads, newest first. Filter with `--firmware`, `--port` or `--mac`.
+- `read --port PORT --all -o FILE --json` reads the whole flash into a file. Add `--import --project P` to keep the content in the library as a firmware, for example as a backup before an erase.
+- `erase --port PORT --all --yes --json` erases the whole flash (see Rules).
+- `merge FW -o FILE --json` writes the firmware as one image file, for other tools.
+- `import --build-dir PATH --json` makes Embr follow a build it does not know yet. A PlatformIO project needs `--env E`. Add `--project P` (and `--group G`) to place it; missing ones are created.
+
+## Organizing the library
+
+Projects hold groups; groups hold firmware; a firmware keeps numbered build versions and a list of entries (files and their flash addresses).
+
+- Projects: `project new NAME --json`, `project rename P NEW --json`, `project notes P TEXT --json`, `project delete P --dry-run --json`.
+- Groups: `group add P NAME --json`, `group rename P OLD NEW --json`, `group remove P NAME --dry-run --json` (its firmware stay in the project, ungrouped).
+- Firmware: `firmware rename FW NEW --json`, `firmware notes FW TEXT --json`, `firmware tags FW --set A,B --json`, `firmware move FW --project P --group G --json` (or `--standalone`), `firmware delete FW --dry-run --json`.
+- Build versions: `build-version rename FW N NAME`, `build-version note FW N TEXT`, `build-version pin FW N` (`--off` to unpin; the automatic clean-up keeps pinned versions), `build-version delete FW N --dry-run`. Add `--json` as everywhere.
+- Entries: `entry list FW --json` gives each entry's ID. `entry address FW ENTRY ADDR --json` (`auto` restores the detected address), `entry enable FW ENTRY --json`, `entry disable FW ENTRY --json`, `entry note FW ENTRY TEXT --json`. ENTRY is the ID or the file name. Entries cannot be added or removed here.
+
+A name that is taken gets a suffix: read the name actually given from the output. An empty TEXT clears a note. Deleting a project that has firmware also needs `--with-firmware`, which deletes those firmware and their versions; use it only when the user agreed to that.
 
 ## Your notes
 
