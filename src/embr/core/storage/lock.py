@@ -12,6 +12,8 @@ from types import TracebackType
 
 RETRY = 0.05
 """Seconds between tries of a waiting acquire()."""
+NOTE_OFFSET = 1
+"""Where a lock file's note starts: after the locked first byte."""
 
 
 class FileLock:
@@ -58,6 +60,16 @@ class FileLock:
             os.close(self._fd)
             self._fd = None
 
+    def write_note(self, text: str) -> None:
+        """Leave `text` in the lock file for other processes to read (read_note()); the
+        holder only. It goes after the locked first byte, which other processes cannot
+        read."""
+        assert self._fd is not None, "write_note() needs the lock"
+        data = text.encode("utf-8")
+        os.lseek(self._fd, NOTE_OFFSET, os.SEEK_SET)
+        os.write(self._fd, data)
+        os.ftruncate(self._fd, NOTE_OFFSET + len(data))
+
     @property
     def held(self) -> bool:
         return self._fd is not None
@@ -85,3 +97,15 @@ def is_locked(path: Path) -> bool:
         return True
     probe.release()
     return False
+
+
+def read_note(path: Path) -> str:
+    """The note the holder of the lock on `path` left (FileLock.write_note()); "" when
+    there is none or the file cannot be read. A note stays after the lock is released:
+    check is_locked() to know whether it is current."""
+    try:
+        with path.open("rb") as file:
+            file.seek(NOTE_OFFSET)
+            return file.read().decode("utf-8", "replace")
+    except OSError:
+        return ""

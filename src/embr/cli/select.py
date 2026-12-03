@@ -5,11 +5,13 @@ core.storage.names), or --build-dir, the build folder a tracking firmware follow
 import argparse
 import copy
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from embr.app.library import Library
+from embr.app.operations import firmware_in_jobs
 from embr.app.tracking import STATE_TEXT, TrackStatus
 from embr.cli.output import CliError, posix
 from embr.cli.session import Data
@@ -141,23 +143,44 @@ def chosen_build(
     version: Version | None = None
     status: TrackStatus | None = None
     if options.version is not None:
-        version = next(
-            (v for v in data.context.versions.for_firmware(source.id) if v.seq == options.version),
-            None,
-        )
-        if version is None:
-            raise CliError(
-                "not_found",
-                f"{source.name} has no version #{options.version}.",
-                status="usage",
-                candidates=[],
-            )
+        version = numbered_version(data, source, options.version)
         firmware = data.versions.as_firmware(version)
     else:
         status = settled(data, source.id)
         refuse_unflashable(status)
         firmware = copy.deepcopy(status.firmware)
     return firmware, version, status
+
+
+def numbered_version(data: Data, firmware: Firmware, seq: int) -> Version:
+    """Version #seq of the firmware; CliError not_found (exit code 2) when there is none."""
+    found = next((v for v in data.context.versions.for_firmware(firmware.id) if v.seq == seq), None)
+    if found is None:
+        raise CliError(
+            "not_found", f"{firmware.name} has no version #{seq}.", status="usage", candidates=[]
+        )
+    return found
+
+
+def refuse_locked(data: Data, firmware: Iterable[Firmware]) -> None:
+    """Before changing firmware (or their versions or entries): CliError failed when a
+    newer Embr wrote one (read-only here), firmware_busy (exit code 1) when an Embr process
+    (the window or a command line) is flashing one, as the window locks a firmware it
+    flashes."""
+    chosen = list(firmware)
+    for f in chosen:
+        if f.read_only:
+            raise CliError("failed", f"{f.name} was written by a newer Embr and is read-only here.")
+    flashing = firmware_in_jobs(data.context.paths)
+    for f in chosen:
+        if f.id in flashing:
+            raise CliError(
+                "firmware_busy",
+                f"{firmware_path(data.library, f)} is being flashed on {flashing[f.id]}; "
+                "change it when that has finished.",
+                port=flashing[f.id],
+                firmware=brief(data.library, f),
+            )
 
 
 SETTLE_WAIT_S = 10.0

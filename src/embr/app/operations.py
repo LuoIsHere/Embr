@@ -60,8 +60,8 @@ from embr.core.logs import LogSegment
 from embr.core.serial import PortInfo, baud_adjustable, remember_baud
 from embr.core.storage.atomic import write_whole
 from embr.core.storage.ids import new_id
-from embr.core.storage.lock import FileLock
-from embr.core.storage.paths import port_lock_path
+from embr.core.storage.lock import FileLock, is_locked, read_note
+from embr.core.storage.paths import AppPaths, port_lock_path
 
 SAVE_FAILED = "could not save to"
 """Start of JobOutcome.message when a finished read could not be written to its file."""
@@ -88,6 +88,23 @@ class PortBusyError(BusyError):
     def __init__(self, device: str) -> None:
         super().__init__(f"{device} is in use by another Embr process")
         self.device = device
+
+
+JOB_NOTE_SEPARATOR = "\t"
+"""Between the firmware id and the port in a port lock's note."""
+
+
+def firmware_in_jobs(paths: AppPaths) -> dict[str, str]:
+    """Firmware being flashed by any Embr process of this folder (this one included):
+    firmware id -> port, from the held port locks (Operations._open_job())."""
+    found: dict[str, str] = {}
+    if not paths.ports.is_dir():
+        return found
+    for lock in paths.ports.glob("port-*.lock"):
+        firmware_id, _, device = read_note(lock).partition(JOB_NOTE_SEPARATOR)
+        if firmware_id and is_locked(lock):
+            found[firmware_id] = device
+    return found
 
 
 @dataclass(frozen=True)
@@ -280,6 +297,7 @@ class Operations:
             port,
             record_id,
             JobKind.FLASH,
+            firmware.id,
             project_name=self._project_name(firmware.project_id),
             firmware_name=firmware.name,
         )
@@ -360,14 +378,23 @@ class Operations:
             raise BusyError("a job is already running")
 
     def _open_job(
-        self, port: PortInfo, segment_id: str, kind: JobKind, **header: str
+        self,
+        port: PortInfo,
+        segment_id: str,
+        kind: JobKind,
+        firmware_id: str | None = None,
+        **header: str,
     ) -> tuple[FileLock, LogSegment]:
         """Take the port lock of `port` without waiting, then open the job's log segment.
         PortBusyError (nothing opened) when another process holds the lock; the lock is
-        released again if the segment cannot be opened."""
+        released again if the segment cannot be opened. The lock file names the firmware
+        the job flashes, for firmware_in_jobs()."""
         lock = FileLock(port_lock_path(self._ctx.paths, port.device))
         if not lock.acquire():
             raise PortBusyError(port.device)
+        note = f"{firmware_id}{JOB_NOTE_SEPARATOR}{port.device}" if firmware_id else ""
+        with contextlib.suppress(OSError):  # only other processes' edits are refused by it
+            lock.write_note(note)
         try:
             segment = self._ctx.logs.open_segment(segment_id, kind, port=port.device, **header)
         except BaseException:

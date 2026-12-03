@@ -30,7 +30,7 @@ from embr.core.storage.database import (
 )
 from embr.core.storage.documents import Document, damage_reason, load_document, save_document
 from embr.core.storage.ids import is_id, new_id, unique_name
-from embr.core.storage.lock import FileLock, is_locked
+from embr.core.storage.lock import FileLock, is_locked, read_note
 from embr.core.storage.paths import (
     DIR_LOCK,
     AppPaths,
@@ -118,6 +118,19 @@ def test_clear_temp_keeps_what_another_process_has_locked(tmp_path: Path) -> Non
     clear_temp(paths)
     assert not running.exists()
     assert list(paths.ports.iterdir()) == []
+
+
+def test_a_lock_note(tmp_path: Path) -> None:
+    path = tmp_path / "port-com7.lock"
+    assert read_note(path) == ""
+    first = FileLock(path)
+    assert first.acquire()
+    first.write_note("01JDFXRMWARE00000000000000\tCOM7")
+    first.write_note("short")  # replaced, not overwritten in place
+    # read while held: another FileLock stands in for another process
+    assert is_locked(path) and read_note(path) == "short"
+    first.release()
+    assert read_note(path) == "short"
 
 
 def test_is_locked(tmp_path: Path) -> None:

@@ -13,7 +13,18 @@ import traceback
 from collections.abc import Sequence
 from typing import NoReturn
 
-from embr.cli import board, imports, info, merge, projects, query, records, skill, snapshot
+from embr.cli import (
+    board,
+    firmware,
+    imports,
+    info,
+    merge,
+    projects,
+    query,
+    records,
+    skill,
+    snapshot,
+)
 from embr.cli.output import CliError, Output
 from embr.core.storage.documents import DocumentsBusyError
 from embr.worker_entry import run_worker
@@ -49,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     merge.add(command)
     imports.add(command)
     projects.add(command)
+    firmware.add(command)
     skill.add(command)
     return parser
 

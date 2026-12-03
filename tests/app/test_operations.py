@@ -42,6 +42,7 @@ from embr.app.operations import (
     JobProgress,
     Operations,
     PortBusyError,
+    firmware_in_jobs,
 )
 from embr.app.tracking import BuildChangedError, Tracker
 from embr.app.versions import BuildVersions
@@ -355,6 +356,23 @@ def test_the_port_lock_is_released_however_the_job_ends(context: AppContext, end
         setup.pump.until_finished(setup.recorder)
     assert not setup.ops.busy
     assert not is_locked(lock_path)
+
+
+def test_the_port_lock_names_the_firmware_being_flashed(
+    library: Library, context: AppContext
+) -> None:
+    firmware = fixed_firmware(library, HELLO)
+    setup = Setup(context, FakeWorker(sleep=60))
+    setup.ops.identify(BRIDGE, setup.recorder)
+    assert firmware_in_jobs(context.paths) == {}  # no firmware in an identify job
+    setup.ops.cancel()
+    setup.pump.until_finished(setup.recorder)
+    setup = Setup(context, FakeWorker(sleep=60))  # a recorder of its own for the outcome
+    setup.ops.flash(firmware.id, BRIDGE, 921600, setup.recorder)
+    assert firmware_in_jobs(context.paths) == {firmware.id: "COM3"}
+    setup.ops.cancel()
+    setup.pump.until_finished(setup.recorder)
+    assert firmware_in_jobs(context.paths) == {}  # the note stays; the lock is released
 
 
 def test_jobs_on_two_ports_run_at_once(context: AppContext) -> None:

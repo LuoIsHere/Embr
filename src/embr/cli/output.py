@@ -37,6 +37,39 @@ def posix(path: str | PurePath) -> str:
     return Path(path).as_posix() if str(path) else ""
 
 
+def actions(parser: argparse.ArgumentParser) -> AddCommand:
+    """Second-level commands of `parser` (project rename, firmware move, ...): returns the
+    AddCommand that adds one. Each takes --json, as every command does."""
+    sub = parser.add_subparsers(dest="action", metavar="ACTION", parser_class=type(parser))
+    sub.required = True
+    common = type(parser)(add_help=False)
+    common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
+
+    def add(name: str, summary: str) -> argparse.ArgumentParser:
+        return sub.add_parser(name, parents=[common], help=summary, description=summary)
+
+    return add
+
+
+def add_deleting(parser: argparse.ArgumentParser) -> None:
+    """--yes and --dry-run of a command that deletes (confirmed())."""
+    parser.add_argument("--yes", action="store_true", help="confirm (required unless --dry-run)")
+    parser.add_argument("--dry-run", action="store_true", help="show what would go; change nothing")
+
+
+def confirmed(options: argparse.Namespace) -> None:
+    """CliError usage for a deleting command without --yes or --dry-run."""
+    if not options.yes and not options.dry_run:
+        raise CliError(
+            "usage", "This deletes; add --yes (or --dry-run to see what would go).", status="usage"
+        )
+
+
+def count(n: int, noun: str) -> str:
+    """ "1 version", "3 versions"; "firmware" has no plural."""
+    return f"{n} {noun}" if n == 1 or noun == "firmware" else f"{n} {noun}s"
+
+
 def size_text(size: int) -> str:
     """1310720 -> "1.25 MB", 8192 -> "8 KB", 512 -> "512 B" (binary units, as the window
     writes sizes)."""

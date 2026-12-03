@@ -8,8 +8,17 @@ import argparse
 from typing import Any
 
 from embr.cli import session
-from embr.cli.output import AddCommand, CliError, Output, size_text
-from embr.cli.select import brief, existing_project
+from embr.cli.output import (
+    AddCommand,
+    CliError,
+    Output,
+    actions,
+    add_deleting,
+    confirmed,
+    count,
+    size_text,
+)
+from embr.cli.select import brief, existing_project, refuse_locked
 from embr.cli.session import Data
 from embr.core.project import DuplicateGroupError, Project
 
@@ -17,14 +26,7 @@ P_HELP = "project name or ID (names ignore case)"
 
 
 def add(command: AddCommand) -> None:
-    project = command("project", "create, rename, describe or delete a project")
-    actions = project.add_subparsers(dest="action", metavar="ACTION", parser_class=type(project))
-    actions.required = True
-
-    def action(name: str, summary: str) -> argparse.ArgumentParser:
-        return actions.add_parser(
-            name, parents=_parents(project), help=summary, description=summary
-        )
+    action = actions(command("project", "create, rename, describe or delete a project"))
 
     new = action("new", "create a project (a taken name gets a suffix)")
     new.add_argument("name", metavar="NAME")
@@ -48,17 +50,10 @@ def add(command: AddCommand) -> None:
         action="store_true",
         help="also delete its firmware and their versions (needed when it has firmware)",
     )
-    _deleting(delete)
+    add_deleting(delete)
     delete.set_defaults(run=run_delete)
 
-    group = command("group", "add, rename or remove a group of a project")
-    group_actions = group.add_subparsers(dest="action", metavar="ACTION", parser_class=type(group))
-    group_actions.required = True
-
-    def group_action(name: str, summary: str) -> argparse.ArgumentParser:
-        return group_actions.add_parser(
-            name, parents=_parents(group), help=summary, description=summary
-        )
+    group_action = actions(command("group", "add, rename or remove a group of a project"))
 
     added = group_action("add", "add a group to a project")
     added.add_argument("project", metavar="P", help=P_HELP)
@@ -74,27 +69,8 @@ def add(command: AddCommand) -> None:
     removed = group_action("remove", "remove a group; its firmware stay in the project, ungrouped")
     removed.add_argument("project", metavar="P", help=P_HELP)
     removed.add_argument("name", metavar="NAME")
-    _deleting(removed)
+    add_deleting(removed)
     removed.set_defaults(run=run_group_remove)
-
-
-def _parents(parser: argparse.ArgumentParser) -> list[argparse.ArgumentParser]:
-    """--json for the second-level commands too, as on every command."""
-    common = type(parser)(add_help=False)
-    common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
-    return [common]
-
-
-def _deleting(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--yes", action="store_true", help="confirm (required unless --dry-run)")
-    parser.add_argument("--dry-run", action="store_true", help="show what would go; change nothing")
-
-
-def _confirmed(options: argparse.Namespace) -> None:
-    if not options.yes and not options.dry_run:
-        raise CliError(
-            "usage", "This deletes; add --yes (or --dry-run to see what would go).", status="usage"
-        )
 
 
 def project_json(project: Project) -> dict[str, Any]:
@@ -151,7 +127,7 @@ def run_notes(options: argparse.Namespace, out: Output) -> int:
 
 
 def run_delete(options: argparse.Namespace, out: Output) -> int:
-    _confirmed(options)
+    confirmed(options)
     with session.data() as data:
         library = data.library
         project = existing_project(data, options.project)
@@ -161,7 +137,7 @@ def run_delete(options: argparse.Namespace, out: Output) -> int:
         if members and not options.with_firmware:
             raise CliError(
                 "usage",
-                f"{project.name} has {_count(len(members), 'firmware')}; add --with-firmware "
+                f"{project.name} has {count(len(members), 'firmware')}; add --with-firmware "
                 "to delete them with it.",
                 status="usage",
                 firmware=[brief(library, f) for f in members],
@@ -171,6 +147,7 @@ def run_delete(options: argparse.Namespace, out: Output) -> int:
         versions = sum(len(data.context.versions.for_firmware(f.id)) for f in members)
         freed = data.versions.freed_by_deleting(f.id for f in members)
         if not options.dry_run:
+            refuse_locked(data, members)
             library.delete_project(project.id, delete_firmware=True)
         result = {
             "deleted": deleted,
@@ -181,7 +158,7 @@ def run_delete(options: argparse.Namespace, out: Output) -> int:
         text = f"project {project.name}"
         if members:
             text += (
-                f" with {_count(len(members), 'firmware')} and {_count(versions, 'version')}"
+                f" with {count(len(members), 'firmware')} and {count(versions, 'version')}"
                 f" ({size_text(freed)} freed)"
             )
         if options.dry_run:
@@ -208,6 +185,9 @@ def run_group_rename(options: argparse.Namespace, out: Output) -> int:
     with session.data() as data:
         project = _writable(data, options.project)
         old = _group(project, options.old)
+        refuse_locked(
+            data, (f for f in data.library.project_firmware(project.id) if f.device == old)
+        )
         try:
             project = data.library.rename_group(project.id, old, options.name)
         except DuplicateGroupError as exc:
@@ -219,7 +199,7 @@ def run_group_rename(options: argparse.Namespace, out: Output) -> int:
 
 
 def run_group_remove(options: argparse.Namespace, out: Output) -> int:
-    _confirmed(options)
+    confirmed(options)
     with session.data() as data:
         library = data.library
         project = _writable(data, options.project)
@@ -227,13 +207,14 @@ def run_group_remove(options: argparse.Namespace, out: Output) -> int:
         members = [f for f in library.project_firmware(project.id) if f.device == name]
         ungrouped = [brief(library, f) for f in members]  # paths as they were
         if not options.dry_run:
+            refuse_locked(data, members)
             project = library.remove_group(project.id, name)
         result = {
             "project": project_json(project),
             "ungrouped": ungrouped,
             "dry_run": options.dry_run,
         }
-        moved = f"; {_count(len(members), 'firmware')} " if members else ""
+        moved = f"; {count(len(members), 'firmware')} " if members else ""
         if options.dry_run:
             text = f"Would remove group {name} from {project.name}"
             if members:
@@ -264,7 +245,3 @@ def _group(project: Project, spec: str) -> str:
 
 def _taken(project: Project, name: str) -> CliError:
     return CliError("usage", f"{project.name} has a group {name} already.", status="usage")
-
-
-def _count(n: int, noun: str) -> str:
-    return f"{n} {noun}" if n == 1 or noun == "firmware" else f"{n} {noun}s"
