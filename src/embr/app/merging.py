@@ -148,6 +148,11 @@ class Merger:
         self._ctx.firmware.save(created)
         return created
 
+    def chip_for(self, firmware: Firmware) -> str:
+        """The chip the merged image is for: the one MCU of the enabled entries. PlanError
+        as merge()."""
+        return self._inputs_for(firmware, MergeOptions(), write_files=False)[0].chip
+
     def default_output(self, firmware: Firmware, folder: Path) -> Path:
         """folder/<name>_merged.bin, or _merged_2.bin, _3 ... when that file exists, so a
         second merge does not overwrite the first one's file by default."""

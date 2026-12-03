@@ -122,10 +122,19 @@ def port_of(device: str) -> PortInfo:
 def flash_target(
     options: argparse.Namespace, data: Data
 ) -> tuple[Firmware, Version | None, TrackStatus | None]:
-    """The firmware object a flash writes: a stored version (--version N; no build check), or
+    """The firmware object a flash writes (chosen_build()); erase_all is --erase-all,
+    whatever the firmware's own setting."""
+    firmware, version, status = chosen_build(options, data)
+    firmware.erase_all = bool(options.erase_all)
+    return firmware, version, status
+
+
+def chosen_build(
+    options: argparse.Namespace, data: Data
+) -> tuple[Firmware, Version | None, TrackStatus | None]:
+    """A copy of what the options name: a stored version (--version N; no build check), or
     the current build, checked as the GUI checks it right before a flash (CliError
-    needs_confirmation or not_flashable, exit code 3, when it cannot be flashed). erase_all
-    is --erase-all, whatever the firmware's own setting."""
+    needs_confirmation or not_flashable, exit code 3, when it cannot be flashed)."""
     source = target(options, data)
     version: Version | None = None
     status: TrackStatus | None = None
@@ -146,7 +155,6 @@ def flash_target(
         status = settled(data, source.id)
         refuse_unflashable(status)
         firmware = copy.deepcopy(status.firmware)
-    firmware.erase_all = bool(options.erase_all)
     return firmware, version, status
 
 
@@ -187,3 +195,30 @@ def refuse_unflashable(status: TrackStatus) -> None:
         status="refused",
         state=status.state.value,
     )
+
+
+def address_arg(text: str) -> int:
+    """An address or size option: decimal or 0x hex, not negative (argparse type)."""
+    try:
+        value = int(text, 0)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"not a number of 0 or more: {text}")
+    return value
+
+
+def output_file(text: str, force: bool) -> Path:
+    """The file a command writes (absolute). CliError exists (exit code 2) when it is there
+    already and --force is not given; usage when it is a folder."""
+    path = Path(text).resolve()
+    if path.is_dir():
+        raise CliError("usage", f"{posix(path)} is a folder; name a file.", status="usage")
+    if path.exists() and not force:
+        raise CliError(
+            "exists",
+            f"{posix(path)} exists; add --force to replace it.",
+            status="usage",
+            path=posix(path),
+        )
+    return path
