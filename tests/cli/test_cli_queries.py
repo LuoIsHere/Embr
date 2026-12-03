@@ -141,6 +141,15 @@ def test_list(run: Callable[..., Ran], setup: Setup) -> None:
     assert (missing.code, missing.json["error"]["code"]) == (2, "not_found")
 
 
+def test_list_gives_the_chip_of_a_build_imported_from_the_command_line(
+    run: Callable[..., Ran], setup: Setup, tmp_path: Path
+) -> None:
+    build = idf_copy(tmp_path / "other")
+    assert run("import", "--build-dir", str(build), "--name", "other").code == 0
+    listed = {f["name"]: f["chip"] for f in run("list", "--json").json["data"]["firmware"]}
+    assert listed["other"] == "esp32s3"  # its file holds no chip: the command line saves none
+
+
 # ---- show and check ----------------------------------------------------------------------
 
 

@@ -80,7 +80,10 @@ def run_list(options: argparse.Namespace, out: Output) -> int:
             listed += [("", "", row) for row in tree.standalone]
         for project_name, group, row in listed:
             path = "/".join(part for part in (project_name, group, row.name) if part)
-            chips = ", ".join(row.chips) or None
+            if row.source.tracking:  # the chip of its build, as `show` resolves it; not saved
+                chips = data.tracker.check(row.id).firmware.chip or None
+            else:
+                chips = ", ".join(row.chips) or None
             rows.append((path, row.source.value, chips, row.id))
             found.append(
                 {
