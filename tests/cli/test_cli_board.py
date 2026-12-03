@@ -15,7 +15,7 @@ from embr.app.context import open_context
 from embr.cli import board, select
 from embr.core.flasher import runner
 from embr.core.flasher.checks import CHIP, CheckLevel, SecurityState
-from embr.core.flasher.plan import ErasePlan, FlashPlan, IdentifyPlan
+from embr.core.flasher.plan import ErasePlan, FlashPlan, IdentifyPlan, ReadPlan
 from embr.core.flasher.protocol import (
     CheckEvent,
     EntryEvent,
@@ -67,6 +67,8 @@ class Worker:
     identify: Sequence[Event] = field(default_factory=lambda: list(IDENTIFIED))
     sleep: float = 0.0
     tasks: list[Task] = field(default_factory=lambda: list[Task]())
+    read: bytes = b"\xe9" + b"\xff" * 4095
+    """What a read job finds on the board (written to the plan's output before it ends)."""
 
 
 @pytest.fixture
@@ -76,6 +78,8 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> Worker:
 
     def fake(task: Task, on_event: Callable[[Event], None]) -> runner.JobHandle:
         stand_in.tasks.append(task)
+        if isinstance(task, ReadPlan):
+            Path(task.output).write_bytes(stand_in.read)
         events = stand_in.identify if isinstance(task, IdentifyPlan) else stand_in.flash
         lines = [encode_event(e) for e in events]
         script = (
@@ -277,3 +281,90 @@ def test_erase(run: Callable[..., Ran], root: AppPaths, worker: Worker) -> None:
     assert (data["port"], data["chip"], data["mac"]) == ("COM7", "esp32s3", MAC)
     assert data["command"].startswith("esptool ") and "erase" in data["command"]
     assert data["record_id"] != record.id and data["log_file"].endswith(".cli.log")
+
+
+READ: list[Event] = [INFO, ResultEvent(ResultStatus.OK, "read")]
+
+
+def test_read_a_region_into_a_file(
+    run: Callable[..., Ran], root: AppPaths, worker: Worker, tmp_path: Path
+) -> None:
+    worker.flash = READ
+    dump = tmp_path / "dump.bin"
+    ran = run("read", "--port", "COM7", "--address", "0x1000", "--size", "4096", "-o", str(dump))
+    assert ran.code == 0, ran.err
+    lines = ran.out.splitlines()
+    assert lines[0] == (
+        f"Read 0x1000-0x2000 of COM7 (esp32s3 v0.2, {MAC}) into {dump.resolve().as_posix()} "
+        f"(4,096 bytes) in {lines[0].rsplit(' in ', 1)[1]}"
+    )
+    assert lines[1].startswith("Record ") and len(lines) == 2  # not imported by default
+    assert dump.read_bytes() == worker.read
+    (task,) = worker.tasks
+    assert isinstance(task, ReadPlan) and (task.address, task.size) == (0x1000, 4096)
+    (record,) = _records(root)
+    assert (record.operation, record.firmware_id) == (Operation.READ_FLASH, None)
+    assert list(root.firmwares.glob("*.toml")) == []
+
+
+def test_read_all_and_import_into_a_new_project_and_group(
+    run: Callable[..., Ran], root: AppPaths, worker: Worker, tmp_path: Path
+) -> None:
+    worker.flash = READ
+    dump = tmp_path / "all.bin"
+    args = ("read", "--port", "COM7", "--all", "-o", str(dump), "--import")
+    ran = run(*args, "--project", "Station", "--group", "board", "--json")
+    assert ran.code == 0, ran.out
+    data = ran.json["data"]
+    (task,) = worker.tasks
+    assert isinstance(task, ReadPlan) and (task.address, task.size) == (0, None)
+    assert data["created"] == ["project Station", "group board"]
+    assert data["firmware"]["path"].startswith("Station/board/esp32s3 dump ")
+    assert (data["address"], data["size"], data["output"]) == (
+        0,
+        len(worker.read),
+        dump.resolve().as_posix(),
+    )
+    (record,) = _records(root)
+    assert record.firmware_id == data["firmware"]["id"]
+    again = run(*args, "--force", "--project", "station", "--group", "board", "--json")
+    assert again.json["data"]["created"] == []  # found by name, case ignored
+
+
+def test_read_options_that_do_not_go_together(
+    run: Callable[..., Ran], root: AppPaths, worker: Worker, tmp_path: Path
+) -> None:
+    out = str(tmp_path / "x.bin")
+    for args in (
+        (),  # no range
+        ("--all", "--address", "0"),
+        ("--all", "--size", "16"),
+        ("--address", "0x1000"),
+        ("--all", "--project", "Station"),  # without --import
+        ("--all", "--import", "--group", "board"),  # a group without a project
+    ):
+        ran = run("read", "--port", "COM7", "-o", out, *args, "--json")
+        assert ran.code == 2, args
+    assert worker.tasks == []
+    assert not any(root.projects.glob("*.toml"))
+
+
+def test_a_failed_read_leaves_no_new_project(
+    run: Callable[..., Ran], root: AppPaths, worker: Worker, tmp_path: Path
+) -> None:
+    worker.flash = [ErrorEvent("no serial data received", "trace")]
+    args = ("read", "--port", "COM7", "--all", "-o", str(tmp_path / "x.bin"), "--import")
+    ran = run(*args, "--project", "Station", "--group", "board", "--json")
+    assert (ran.code, ran.json["error"]["code"]) == (1, "failed")
+    assert not (tmp_path / "x.bin").exists()
+    assert list(root.projects.glob("*.toml")) == []
+
+
+def test_read_does_not_replace_a_file_without_force(
+    run: Callable[..., Ran], root: AppPaths, worker: Worker, tmp_path: Path
+) -> None:
+    dump = tmp_path / "keep.bin"
+    dump.write_bytes(b"keep")
+    ran = run("read", "--port", "COM7", "--all", "-o", str(dump), "--json")
+    assert (ran.code, ran.json["error"]["code"]) == (2, "exists")
+    assert worker.tasks == [] and dump.read_bytes() == b"keep"

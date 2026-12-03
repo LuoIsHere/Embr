@@ -1,7 +1,8 @@
-"""`identify`, `flash` and `erase`: jobs on a board, through the same Operations as the GUI (port
-lock, checks, records with origin "cli", logs/YYYY-MM-DD.cli.log). Worker events come on a
-background thread; a queue hands them to this thread, as Qt does in the GUI. Ctrl+C
-cancels the job and waits for it to end, so the port and its lock are released."""
+"""`identify`, `flash`, `erase` and `read`: jobs on a board, through the same Operations as
+the GUI (port lock, checks, records with origin "cli", logs/YYYY-MM-DD.cli.log). Worker
+events come on a background thread; a queue hands them to this thread, as Qt does in the
+GUI. Ctrl+C cancels the job and waits for it to end, so the port and its lock are
+released."""
 
 import argparse
 import queue
@@ -14,8 +15,17 @@ from embr.app.flashplan import PlanError, plan_chip
 from embr.app.identify import IdentifyMemory
 from embr.app.operations import JobOutcome, JobProgress, Operations, PortBusyError
 from embr.cli import session
-from embr.cli.output import AddCommand, CliError, Output, fields
-from embr.cli.select import add_flash_options, firmware_path, flash_target, port_of
+from embr.cli.output import AddCommand, CliError, Output, fields, posix
+from embr.cli.select import (
+    Placement,
+    add_flash_options,
+    address_arg,
+    firmware_path,
+    flash_target,
+    output_file,
+    place,
+    port_of,
+)
 from embr.core.flasher.checks import CheckLevel
 from embr.core.flasher.protocol import (
     CheckEvent,
@@ -46,13 +56,37 @@ def add(command: AddCommand) -> None:
         "--yes", required=True, action="store_true", help="confirm: everything on it is lost"
     )
     erase.set_defaults(run=run_erase)
+    read = command("read", "read a board's flash into a file (and optionally the library)")
+    read.add_argument("--port", required=True, metavar="PORT", help="serial port, e.g. COM7")
+    span = read.add_mutually_exclusive_group(required=True)
+    span.add_argument("--all", action="store_true", help="the whole flash")
+    span.add_argument("--address", type=address_arg, metavar="A", help="start address")
+    read.add_argument(
+        "--size", type=address_arg, metavar="S", help="bytes to read (with --address)"
+    )
+    read.add_argument("-o", "--output", required=True, metavar="FILE", help="the file to write")
+    read.add_argument("--force", action="store_true", help="replace an existing FILE")
+    read.add_argument("--baud", type=int, metavar="B", help="baud rate (UART bridges only)")
+    read.add_argument(
+        "--import",
+        dest="import_",
+        action="store_true",
+        help="also add the content to the library as a fixed firmware",
+    )
+    read.add_argument(
+        "--project", metavar="P", help="with --import: project (name or ID; made if missing)"
+    )
+    read.add_argument("--group", metavar="G", help="with --import: group (made if missing)")
+    read.set_defaults(run=run_read)
 
 
 class Job:
     """Runs one job of `ops` and waits for it here; collects what the output needs."""
 
-    def __init__(self, out: Output) -> None:
+    def __init__(self, out: Output, verb: str = "write") -> None:
         self._out = out
+        self._verb = verb
+        """How progress lines are labelled: [write], [read]."""
         self._calls: queue.Queue[Callable[[], None]] = queue.Queue()
         self.info: InfoEvent | None = None
         self.refusals: list[dict[str, str]] = []
@@ -79,7 +113,7 @@ class Job:
         if progress.percent >= self._shown_percent + 10 or progress.percent == 100:
             self._shown_percent = progress.percent
             self._out.progress(
-                f"[write] 0x{progress.address:x} {progress.name} {progress.percent}%"
+                f"[{self._verb}] 0x{progress.address:x} {progress.name} {progress.percent}%"
             )
 
     def on_finished(self, outcome: JobOutcome) -> None:
@@ -290,3 +324,75 @@ def run_erase(options: argparse.Namespace, out: Output) -> int:
             f"Record {outcome.record_id} in logs/{outcome.log_file}"
         )
         return out.result(result, text)
+
+
+def run_read(options: argparse.Namespace, out: Output) -> int:
+    if options.all and options.size is not None:
+        raise CliError("usage", "--size goes with --address, not --all.", status="usage")
+    if options.address is not None and not options.size:
+        raise CliError("usage", "--address needs --size (bytes, 1 or more).", status="usage")
+    if not options.import_ and (options.project or options.group):
+        raise CliError("usage", "--project and --group go with --import.", status="usage")
+    output = output_file(options.output, options.force)
+    address: int = options.address if options.address is not None else 0  # --all: 0x0
+    with session.data() as data:
+        port = port_of(options.port)
+        baud = options.baud or default_baud(data.context.settings, port)
+        placement = place(data, options.project, options.group) if options.import_ else Placement()
+        job = Job(out, verb="read")
+        ops = _operations(data, job, IdentifyMemory())
+        try:
+            _started(
+                lambda: ops.read_flash(
+                    port,
+                    baud,
+                    job,
+                    address=address,
+                    size=options.size,
+                    project_id=placement.project_id,
+                    device=placement.group,
+                    output=output,
+                    import_firmware=options.import_,
+                ),
+                port,
+            )
+            out.progress(f"[read] {port.device} into {posix(output)}")
+            outcome = job.wait(ops)
+            record = _record_fields(outcome)
+            _ended(job, outcome, record)
+        except BaseException:
+            placement.undo(data.library)  # nothing was imported into them
+            raise
+        assert outcome.record_id is not None
+        stored = data.context.history.get(outcome.record_id)
+        (entry,) = stored.entries
+        imported = None
+        if outcome.firmware_id is not None:
+            dump = data.library.firmware(outcome.firmware_id)
+            imported = {"id": dump.id, "path": firmware_path(data.library, dump)}
+        result = {
+            **record,
+            "port": port.device,
+            "chip": stored.chip_detected,
+            "revision": stored.chip_revision,
+            "mac": stored.mac,
+            "address": entry.address,
+            "size": entry.size,
+            "sha256": entry.sha256,
+            "output": posix(output),
+            "duration_ms": stored.duration_ms,
+            "command": stored.command,
+            "firmware": imported,
+            "created": placement.created,
+        }
+        lines = [
+            f"Read 0x{entry.address:x}-0x{entry.address + entry.size:x} of {port.device} "
+            f"({_board_text(stored)}) into {posix(output)} ({entry.size:,} bytes) in "
+            f"{stored.duration_ms / 1000:.1f} s",
+            f"Record {outcome.record_id} in logs/{outcome.log_file}",
+        ]
+        if imported is not None:
+            lines.append(f"Imported as {imported['path']} ({imported['id']})")
+        if placement.created:
+            lines.append("Created " + ", ".join(placement.created))
+        return out.result(result, "\n".join(lines))

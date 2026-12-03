@@ -5,6 +5,7 @@ core.storage.names), or --build-dir, the build folder a tracking firmware follow
 import argparse
 import copy
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from embr.cli.output import CliError, posix
 from embr.cli.session import Data
 from embr.core.firmware.model import Firmware
 from embr.core.firmware.tracking import ResolveState
+from embr.core.project import Project
 from embr.core.serial import ConnectionType, PortInfo, list_ports
 from embr.core.storage.ids import is_id
 from embr.core.versions import Version
@@ -222,3 +224,73 @@ def output_file(text: str, force: bool) -> Path:
             path=posix(path),
         )
     return path
+
+
+def project_named(data: Data, spec: str) -> Project | None:
+    """The project with the ID or the name `spec` (case ignored); None when there is none.
+    CliError ambiguous (exit code 2) when names differ only in case."""
+    every = data.context.projects.all()
+    if is_id(spec):
+        found = next((p for p in every if p.id == spec), None)
+        if found is not None:
+            return found
+    matches = [p for p in every if p.name.casefold() == spec.casefold()]
+    if len(matches) > 1:
+        raise CliError(
+            "ambiguous",
+            f"{len(matches)} projects are named {spec}; use one of their IDs.",
+            status="usage",
+            candidates=[{"id": p.id, "name": p.name} for p in matches],
+        )
+    return matches[0] if matches else None
+
+
+@dataclass
+class Placement:
+    """Where new firmware go: a project (None: standalone) and a group in it, made when
+    missing. undo() removes what place() made, when the firmware are not created after
+    all."""
+
+    project_id: str | None = None
+    group: str = ""
+    created: list[str] = field(default_factory=list[str])
+    """What was made, as printed: "project Station", "group board"."""
+    new_project: bool = False
+    new_group: bool = False
+
+    def undo(self, library: Library) -> None:
+        if self.project_id is None:
+            return
+        if self.new_project:
+            library.delete_project(self.project_id)
+        elif self.new_group:
+            library.remove_group(self.project_id, self.group)
+
+
+def place(data: Data, project: str | None, group: str | None) -> Placement:
+    """The project (name or ID) and group new firmware go to, made when missing: a new
+    project takes `project` as its name. CliError usage for a group without a project or a
+    name a project or group cannot have."""
+    if project is None:
+        if group:
+            raise CliError("usage", "--group needs --project.", status="usage")
+        return Placement()
+    library = data.library
+    placement = Placement()
+    found = project_named(data, project)
+    try:
+        if found is None:
+            found = library.create_project(project)
+            placement.new_project = True
+            placement.created.append(f"project {found.name}")
+        placement.project_id = found.id
+        if group:
+            placement.group = group
+            if group not in found.devices:
+                library.add_group(found.id, group)
+                placement.new_group = True
+                placement.created.append(f"group {group}")
+    except ValueError as exc:
+        placement.undo(library)
+        raise CliError("usage", str(exc), status="usage") from exc
+    return placement
