@@ -20,7 +20,7 @@ Do these steps in the Embr folder (the folder that holds this `skills` folder an
      - Same "Skill version" line: the text of the skill did not change, so any other difference is the user's own edit. Keep those edits in the new file.
      - Different "Skill version": a difference may be a change by the Embr authors or an edit by the user. Show the user each part that differs and let them choose what to keep; where they do not choose, take the new text.
      - Tell the user what changed.
-3. Check it: run the `version --json` command exactly as the saved SKILL.md writes it. The `embr` version in the output must equal the version written in SKILL.md.
+3. Check it: run `version --json` with the command line path written in the saved SKILL.md (`"<command line>" version --json`). The `embr` version in the output must equal the version written in SKILL.md.
 4. Tell the user where you saved the skill.
 
 Notes:

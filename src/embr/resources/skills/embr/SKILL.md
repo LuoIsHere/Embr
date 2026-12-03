@@ -18,15 +18,15 @@ Embr is portable: each copy of the folder has its own data. This skill belongs t
 
 - Learn a command from its help: `"{{EMBR_CLI}}" <command> --help`. This file does not repeat the help.
 - Always add `--json`. stdout is then one object: `{"status", "data", "error"}`. Progress goes to stderr; do not parse it.
-- A firmware is named by its ID, by `PROJECT/GROUP/NAME`, or by `--build-dir` (the build folder it follows). Use `list` to find it. Names ignore case.
-- Board work needs `--port`. Use `ports` to find the port. Ports described as Bluetooth are not boards. When the port is not obvious, `identify` the candidates: ports that report the same MAC are one board connected twice (use either). Ask the user when more than one board could be meant.
+- A firmware is named by its ID, by `PROJECT/GROUP/NAME`, or by `--build-dir` (the build folder it follows). Use `list` to find it. Names ignore case. In later commands prefer the ID: a rename or a move changes the path.
+- Board work needs `--port`. Use `ports` to find the port. Ports described as Bluetooth are not boards. When the port is not obvious, `identify` the candidates: ports that report the same MAC are one board connected twice (use either). Ask the user when more than one board could be meant. Identify only the candidate ports: a board on a native USB port (connection `usb_serial_jtag` in `ports`) stays in download mode after `identify` until it is reset or flashed. Tell the user when you left a board that way.
 
 ## Usual flow
 
 1. The user builds the project (or you build it, if asked).
 2. `check FW --json`: is the build ready? Look at `data.state` and `data.flashable`. When it is not flashable, do not run `flash`: handle the state as the error of the same name below (`needs_confirmation`, `not_flashable`).
 3. `flash FW --port PORT --json`. It identifies and checks the board itself, so a port the user named needs no `identify` first; use `identify` to choose between ports, or when you need the chip, MAC or flash size.
-4. Report what `data` says: what was written, to which board, and the record ID.
+4. Report what `data` says: what was written, to which board, and the record ID. Entries marked `skipped` were already on the board with the same content and were not written again; say so.
 5. To keep this build, `snapshot FW --json` (see Backups).
 
 "The build" means the current build. Flash a stored version (`versions FW --json`, then `flash FW --version N`) only when the user asks for an earlier build.
@@ -73,7 +73,7 @@ When `data.created` is false, the build equals an existing version (`data.versio
 - `read --port PORT --all -o FILE --json` reads the whole flash into a file. Add `--import --project P` to keep the content in the library as a firmware, for example as a backup before an erase.
 - `erase --port PORT --all --yes --json` erases the whole flash (see Rules).
 - `merge FW -o FILE --json` writes the firmware as one image file, for other tools.
-- `import --build-dir PATH --json` makes Embr follow a build it does not know yet. A PlatformIO project needs `--env E`. Add `--project P` (and `--group G`) to place it; missing ones are created.
+- `import --build-dir PATH --json` makes Embr follow a build it does not know yet. For ESP-IDF, PATH is the project's `build` folder; for PlatformIO, the project folder with `--env E`. Add `--project P` (and `--group G`) to place it; missing ones are created.
 
 ## Organizing the library
 
