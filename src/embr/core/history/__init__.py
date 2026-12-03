@@ -154,11 +154,13 @@ class History:
         firmware_id: str | None = None,
         mac: str | None = None,
         operation: Operation | None = None,
+        port: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> list[FlashRecord]:
         """Records matching every filter given (None = no filter), newest first, skipping the
-        first `offset`. `mac` is normalized first, so any accepted spelling matches."""
+        first `offset`. `mac` is normalized first, so any accepted spelling matches; `port`
+        ignores case (COM7, com7)."""
         where: list[str] = []
         params: list[object] = []
         for column, value in (
@@ -170,6 +172,9 @@ class History:
             if value is not None:
                 where.append(f"{column} = ?")
                 params.append(value)
+        if port is not None:
+            where.append("port = ? COLLATE NOCASE")
+            params.append(port)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         # ids are ULIDs, so id order is creation order
         clause += " ORDER BY timestamp DESC, id DESC"

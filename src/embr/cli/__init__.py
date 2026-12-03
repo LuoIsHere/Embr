@@ -13,7 +13,7 @@ import traceback
 from collections.abc import Sequence
 from typing import NoReturn
 
-from embr.cli import board, info, query, skill, snapshot
+from embr.cli import board, info, query, records, skill, snapshot
 from embr.cli.output import CliError, Output
 from embr.core.storage.documents import DocumentsBusyError
 from embr.worker_entry import run_worker
@@ -45,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     query.add(command)
     board.add(command)
     snapshot.add(command)
+    records.add(command)
     skill.add(command)
     return parser
 
