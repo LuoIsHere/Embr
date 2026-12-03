@@ -9,6 +9,7 @@ from embr.core.firmware.model import Firmware, Source
 from embr.core.firmware.store import FirmwareStore, ReadOnlyError, now
 from embr.core.storage.documents import (
     Document,
+    DocumentsLock,
     DocumentStore,
     LoadedDocument,
     Migration,
@@ -61,9 +62,13 @@ class ProjectStore(DocumentStore[Project]):
     """data/projects/<id>.toml, one file per project (see DocumentStore for caching).
     Firmware lists are not stored here; membership is the firmware's project_id."""
 
-    def __init__(self, directory: Path, backup_root: Path) -> None:
+    def __init__(self, directory: Path, backup_root: Path, lock: DocumentsLock) -> None:
         super().__init__(
-            directory, backup_root, current=PROJECT_SCHEMA_VERSION, migrations=_MIGRATIONS
+            directory,
+            backup_root,
+            current=PROJECT_SCHEMA_VERSION,
+            migrations=_MIGRATIONS,
+            lock=lock,
         )
 
     def all(self) -> list[Project]:
@@ -75,17 +80,18 @@ class ProjectStore(DocumentStore[Project]):
         self, name: str, notes: str = "", defaults: ProjectDefaults | None = None
     ) -> Project:
         """New project, saved; the name is made globally unique with " (2)" suffixes."""
-        stamp = now()
-        project = Project(
-            id=new_id(),
-            name=unique_name(name, [p.name for p in self.all()]),
-            notes=notes,
-            defaults=defaults or ProjectDefaults(),
-            created_at=stamp,
-            updated_at=stamp,
-        )
-        self.save(project)
-        return project
+        with self.lock.writing():
+            stamp = now()
+            project = Project(
+                id=new_id(),
+                name=unique_name(name, [p.name for p in self.all()]),
+                notes=notes,
+                defaults=defaults or ProjectDefaults(),
+                created_at=stamp,
+                updated_at=stamp,
+            )
+            self.save(project)
+            return project
 
     def save(self, project: Project) -> None:
         """Write the TOML file and update updated_at. Raises
@@ -99,65 +105,71 @@ class ProjectStore(DocumentStore[Project]):
 
     def rename(self, project_id: str, name: str) -> Project:
         """Rename, made globally unique. Firmware keep their project_id."""
-        project = self.get(project_id)
-        project.name = unique_name(name, [p.name for p in self.all() if p.id != project_id])
-        self.save(project)
-        return project
+        with self.lock.writing():
+            project = self.get(project_id)
+            project.name = unique_name(name, [p.name for p in self.all() if p.id != project_id])
+            self.save(project)
+            return project
 
     def delete(
         self, project_id: str, firmware: FirmwareStore, *, delete_firmware: bool = False
     ) -> None:
         """Delete the project. Its firmware become standalone (names made unique among
         standalone firmware), or are deleted with delete_firmware."""
-        if not self._path(project_id).is_file():
-            raise KeyError(project_id)
-        members = [fw.id for fw in firmware.in_scope(project_id)]
-        if delete_firmware:
-            for firmware_id in members:
-                firmware.delete(firmware_id)
-        else:
-            firmware.move_many(members, None)
-        self._delete_file(project_id)
+        with self.lock.writing():
+            if not self._path(project_id).is_file():
+                raise KeyError(project_id)
+            members = [fw.id for fw in firmware.in_scope(project_id)]
+            if delete_firmware:
+                for firmware_id in members:
+                    firmware.delete(firmware_id)
+            else:
+                firmware.move_many(members, None)
+            self._delete_file(project_id)
 
     def add_group(self, project_id: str, name: str) -> Project:
         """Append a group. DuplicateGroupError if it exists."""
-        project = self.get(project_id)
-        if name in project.devices:
-            raise DuplicateGroupError(name)
-        project.devices.append(name)
-        self.save(project)
-        return project
+        with self.lock.writing():
+            project = self.get(project_id)
+            if name in project.devices:
+                raise DuplicateGroupError(name)
+            project.devices.append(name)
+            self.save(project)
+            return project
 
     def rename_group(self, project_id: str, old: str, new: str, firmware: FirmwareStore) -> Project:
         """Rename a group and every firmware of the project in it. DuplicateGroupError if
         `new` exists."""
-        project = self.get(project_id)
-        if new in project.devices:
-            raise DuplicateGroupError(new)
-        project.devices[project.devices.index(old)] = new
-        self.save(project)
-        members = [fw.id for fw in firmware.in_scope(project_id) if fw.device == old]
-        firmware.move_many(members, project_id, new)
-        return project
+        with self.lock.writing():
+            project = self.get(project_id)
+            if new in project.devices:
+                raise DuplicateGroupError(new)
+            project.devices[project.devices.index(old)] = new
+            self.save(project)
+            members = [fw.id for fw in firmware.in_scope(project_id) if fw.device == old]
+            firmware.move_many(members, project_id, new)
+            return project
 
     def reorder_groups(self, project_id: str, names: Sequence[str]) -> Project:
         """Put the groups in the order of `names`, which must hold exactly the project's
         groups (ValueError otherwise). ReadOnlyError for a project of a newer Embr."""
-        project = self.get(project_id)
-        if sorted(names) != sorted(project.devices) or len(set(names)) != len(names):
-            raise ValueError(f"{list(names)} are not the groups of {project.name}")
-        project.devices = list(names)
-        self.save(project)
-        return project
+        with self.lock.writing():
+            project = self.get(project_id)
+            if sorted(names) != sorted(project.devices) or len(set(names)) != len(names):
+                raise ValueError(f"{list(names)} are not the groups of {project.name}")
+            project.devices = list(names)
+            self.save(project)
+            return project
 
     def remove_group(self, project_id: str, name: str, firmware: FirmwareStore) -> Project:
         """Remove a group; its firmware stay in the project, ungrouped."""
-        project = self.get(project_id)
-        project.devices.remove(name)
-        self.save(project)
-        members = [fw.id for fw in firmware.in_scope(project_id) if fw.device == name]
-        firmware.move_many(members, project_id, "")
-        return project
+        with self.lock.writing():
+            project = self.get(project_id)
+            project.devices.remove(name)
+            self.save(project)
+            members = [fw.id for fw in firmware.in_scope(project_id) if fw.device == name]
+            firmware.move_many(members, project_id, "")
+            return project
 
     def create_firmware(
         self,
@@ -170,33 +182,36 @@ class ProjectStore(DocumentStore[Project]):
     ) -> Firmware:
         """New firmware in the project with the project's current reset modes copied in
         (IDF tracking firmware copy nothing). An unknown `device` is added as a group."""
-        project = self._ensure_group(project_id, device)
-        defaults = project.defaults
-        idf = source == Source.IDF_BUILD  # IDF firmware take reset modes from the build
-        return firmware.create(
-            name,
-            source=source,
-            project_id=project_id,
-            device=device,
-            before="default-reset" if idf else defaults.before,
-            after="hard-reset" if idf else defaults.after,
-        )
+        with self.lock.writing():
+            project = self._ensure_group(project_id, device)
+            defaults = project.defaults
+            idf = source == Source.IDF_BUILD  # IDF firmware take reset modes from the build
+            return firmware.create(
+                name,
+                source=source,
+                project_id=project_id,
+                device=device,
+                before="default-reset" if idf else defaults.before,
+                after="hard-reset" if idf else defaults.after,
+            )
 
     def move_firmware(
         self, firmware: FirmwareStore, firmware_id: str, project_id: str | None, device: str = ""
     ) -> Firmware:
         """Move a firmware into a project (and group) or out to standalone (project_id None).
         A `device` not yet in the project's list is added to it."""
-        if project_id is not None:
-            self._ensure_group(project_id, device)
-        return firmware.move(firmware_id, project_id, device)
+        with self.lock.writing():
+            if project_id is not None:
+                self._ensure_group(project_id, device)
+            return firmware.move(firmware_id, project_id, device)
 
     def _ensure_group(self, project_id: str, device: str) -> Project:
-        project = self.get(project_id)
-        if device and device not in project.devices:
-            project.devices.append(device)
-            self.save(project)
-        return project
+        with self.lock.writing():
+            project = self.get(project_id)
+            if device and device not in project.devices:
+                project.devices.append(device)
+                self.save(project)
+            return project
 
     def _build(self, loaded: LoadedDocument) -> Project:
         project = project_from_doc(loaded.data)

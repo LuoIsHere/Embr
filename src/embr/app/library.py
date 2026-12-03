@@ -9,12 +9,14 @@ ValueError. Every change to a tracking firmware invalidates its tracker status.
 """
 
 import dataclasses
+import functools
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Concatenate
 
 from embr.app.chips import (
     board_revision,
@@ -219,6 +221,21 @@ class Tree:
     standalone: tuple[FirmwareRow, ...]
 
 
+def _writes[**P, R](
+    method: Callable[Concatenate["Library", P], R],
+) -> Callable[Concatenate["Library", P], R]:
+    """A method that reads documents, changes them and saves them: it holds the documents
+    lock throughout, so a write of another Embr process in between is not overwritten
+    (DocumentsBusyError when the lock stays taken)."""
+
+    @functools.wraps(method)
+    def locked(self: "Library", *args: P.args, **kwargs: P.kwargs) -> R:
+        with self._ctx.firmware.lock.writing():  # pyright: ignore[reportPrivateUsage]
+            return method(self, *args, **kwargs)
+
+    return locked
+
+
 class Library:
     def __init__(
         self,
@@ -343,12 +360,14 @@ class Library:
         made unique."""
         return self._ctx.projects.rename(project_id, _required(name))
 
+    @_writes
     def set_project_notes(self, project_id: str, notes: str) -> Project:
         project = self._ctx.projects.get(project_id)
         project.notes = notes
         self._ctx.projects.save(project)
         return project
 
+    @_writes
     def set_project_defaults(self, project_id: str, defaults: ProjectDefaults) -> Project:
         """Only firmware created afterwards are affected."""
         project = self._ctx.projects.get(project_id)
@@ -679,6 +698,7 @@ class Library:
             if firmware.source == Source.PIO_BUILD and not firmware.framework_pkg:
                 self._tracker.invalidate(firmware.id)
 
+    @_writes
     def set_framework_pkg(self, firmware_id: str, path: str) -> Firmware:
         """The firmware's own framework package path (stripped; "" falls back to the global
         default). Saved and re-checked. ValueError for a firmware that is not PIO_BUILD."""
@@ -690,6 +710,7 @@ class Library:
         self._tracker.invalidate(firmware_id)
         return firmware
 
+    @_writes
     def set_auto_snapshot(self, firmware_id: str, on: bool) -> Firmware:
         """Turn automatic backup of new builds on or off, and save. ValueError for a fixed
         firmware; store.ReadOnlyError for one written by a newer Embr."""
@@ -698,6 +719,7 @@ class Library:
         self._save(firmware)
         return firmware
 
+    @_writes
     def set_keep_elf(self, firmware_id: str, on: bool) -> Firmware:
         """Turn storing the app ELF with each version on or off, and save. ValueError for a
         fixed firmware; store.ReadOnlyError for one written by a newer Embr."""
@@ -729,6 +751,7 @@ class Library:
                 found[stored.id] = reason
         return found
 
+    @_writes
     def set_param(self, firmware_id: str, name: str, value: object) -> Firmware:
         """firmware.model.set_param() and save; its errors propagate."""
         firmware = self._ctx.firmware.get(firmware_id)
@@ -759,6 +782,7 @@ class Library:
         self.add_files(firmware.id, paths)
         return self._ctx.firmware.get(firmware.id)
 
+    @_writes
     def add_files(self, firmware_id: str, paths: Sequence[Path]) -> AddedFiles:
         """Add one entry per file, classified by image_sniff. A file an entry of the
         firmware already points at (same resolved path; a path given twice counts once)
@@ -819,6 +843,7 @@ class Library:
         self._save_entries(firmware)
         return AddedFiles(added, updated, unchanged)
 
+    @_writes
     def add_attachment(
         self,
         firmware_id: str,
@@ -839,6 +864,7 @@ class Library:
         self._save_entries(firmware)
         return entry
 
+    @_writes
     def set_entry_address(self, firmware_id: str, entry_id: str, text: str) -> Entry:
         """entries.set_address(); AddressError propagates and nothing is saved."""
         firmware = self._ctx.firmware.get(firmware_id)
@@ -855,6 +881,7 @@ class Library:
         self._save_override(firmware, entry_id)
         return entry
 
+    @_writes
     def set_entry_enabled(self, firmware_id: str, entry_id: str, enabled: bool) -> Entry:
         firmware = self._ctx.firmware.get(firmware_id)
         own = _own_entry(firmware, entry_id)
@@ -869,6 +896,7 @@ class Library:
         self._save_override(firmware, entry_id)
         return entry
 
+    @_writes
     def set_entry_chip(
         self, firmware_id: str, entry_id: str, chip: str | None, line: str = ""
     ) -> Entry:
@@ -894,6 +922,7 @@ class Library:
         self._save_entries(firmware)
         return entry
 
+    @_writes
     def fit_entries(self, firmware_id: str, chip: str, revision: int | None = None) -> list[Entry]:
         """After a board with `chip` and `revision` was identified:
         untick and save every enabled entry of a fixed firmware that does not fit it
@@ -914,6 +943,7 @@ class Library:
             self._save_entries(firmware)
         return unticked
 
+    @_writes
     def set_entry_note(self, firmware_id: str, entry_id: str, note: str) -> Entry:
         firmware = self._ctx.firmware.get(firmware_id)
         own = _own_entry(firmware, entry_id)
@@ -928,6 +958,7 @@ class Library:
         self._save_override(firmware, entry_id)
         return entry
 
+    @_writes
     def remove_entry(self, firmware_id: str, entry_id: str) -> None:
         """The folder of a fixed firmware stays, also when its first file is removed."""
         firmware = self._ctx.firmware.get(firmware_id)
@@ -937,6 +968,7 @@ class Library:
         firmware.entries.remove(own)
         self._save_entries(firmware)
 
+    @_writes
     def copy_entry_to(self, firmware_id: str, entry_id: str, target_id: str) -> Entry:
         """Copy an entry (same file, address, note, chosen MCU) into another firmware. A
         "path:" entry must fit the target's folder as in add_files() (FolderError); one the
@@ -962,6 +994,7 @@ class Library:
         self._save_entries(target)
         return copy
 
+    @_writes
     def relocate_entry(self, firmware_id: str, entry_id: str, path: Path) -> Entry:
         """Point a missing or changed "path:" entry at another file. With a folder set, the
         file must be in it (FolderError); see relocate_folder() to move them all."""
@@ -976,6 +1009,7 @@ class Library:
         self.check_files(firmware_id)
         return entry
 
+    @_writes
     def relocate_folder(self, firmware_id: str, folder: Path) -> list[str]:
         """Move a fixed firmware's folder: every "path:" entry inside the old folder points
         at the same relative path under `folder` when that file exists there, and the
@@ -1002,6 +1036,7 @@ class Library:
         self.check_files(firmware_id)
         return left
 
+    @_writes
     def confirm_entries(self, firmware_id: str) -> Firmware:
         """Accept the current content of every CHANGED "path:" entry (new hash and size).
         Tracking firmware: Tracker.confirm() (accepts the changed build)."""

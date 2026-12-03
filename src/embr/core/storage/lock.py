@@ -1,12 +1,17 @@
 """File locks: a Windows lock on a file's first byte, released by the OS when the process
 ends (also on a crash). The path names what is locked: temp/embr.lock for the single GUI
-instance, temp/ports/port-<name>.lock for a serial port (see paths.port_lock_path)."""
+instance, temp/ports/port-<name>.lock for a serial port (see paths.port_lock_path),
+temp/documents.lock while project or firmware files are written (documents.DocumentsLock)."""
 
 import contextlib
 import msvcrt
 import os
+import time
 from pathlib import Path
 from types import TracebackType
+
+RETRY = 0.05
+"""Seconds between tries of a waiting acquire()."""
 
 
 class FileLock:
@@ -17,8 +22,17 @@ class FileLock:
         self.path = path
         self._fd: int | None = None
 
-    def acquire(self) -> bool:
-        """Take the lock without waiting. False if another process holds it."""
+    def acquire(self, timeout: float = 0) -> bool:
+        """Take the lock, trying again every RETRY seconds for up to `timeout` seconds
+        (0: no waiting). False if another holder still has it then."""
+        deadline = time.monotonic() + timeout
+        while not self._try():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(RETRY)
+        return True
+
+    def _try(self) -> bool:
         if self._fd is not None:
             return True
         self.path.parent.mkdir(parents=True, exist_ok=True)

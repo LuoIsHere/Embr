@@ -15,6 +15,7 @@ from typing import NoReturn
 
 from embr.cli import board, info, query, skill, snapshot
 from embr.cli.output import CliError, Output
+from embr.core.storage.documents import DocumentsBusyError
 from embr.worker_entry import run_worker
 
 PROG = "embr-cli"
@@ -61,6 +62,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return out.error(error)
     except KeyboardInterrupt:
         return out.error(CliError("cancelled", "Cancelled.", status="cancelled"))
+    except DocumentsBusyError as exc:  # the window kept the files locked: no bug
+        return out.error(CliError("failed", str(exc)))
     except Exception as exc:  # reported like any failure, with the trace for a bug report
         traceback.print_exc(file=sys.stderr)
         return out.error(CliError("failed", f"Internal error: {exc!r}"))

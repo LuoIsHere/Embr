@@ -190,8 +190,8 @@ class Tracker:
                 resolution.state == ResolveState.OK and firmware.last_resolved is None
             ):
                 accept(firmware, resolution)
-                if self._persist:
-                    self._ctx.firmware.save(firmware)
+                if self._persist:  # on the latest file: a rename meanwhile stays
+                    self._ctx.firmware.update(firmware_id, lambda fw: accept(fw, resolution))
                 if resolution.state == ResolveState.UPDATED:
                     self._updated[firmware_id] = now
                 print_ = fingerprint(inputs)  # the TOML is not an input; files unchanged
@@ -290,14 +290,18 @@ class Tracker:
         status = self.check(firmware_id)
         if status.state != ResolveState.NEEDS_CONFIRMATION:
             raise ValueError(f"nothing to confirm ({status.state})")
-        firmware = self._ctx.firmware.get(firmware_id)
-        if firmware.source.tracking:
-            accept(firmware, self._resolutions[firmware_id])
-        else:
-            for entry in firmware.entries:
-                if status.marks.get(entry.id) == EntryMark.CHANGED:
-                    confirm_entry(entry, self._ctx.paths.archive)
-        self._ctx.firmware.save(firmware)
+        resolution = self._resolutions.get(firmware_id)
+
+        def confirmed(firmware: Firmware) -> None:
+            if firmware.source.tracking:
+                assert resolution is not None  # a tracking firmware's check resolved it
+                accept(firmware, resolution)
+            else:
+                for entry in firmware.entries:
+                    if status.marks.get(entry.id) == EntryMark.CHANGED:
+                        confirm_entry(entry, self._ctx.paths.archive)
+
+        self._ctx.firmware.update(firmware_id, confirmed)
         self.invalidate(firmware_id)
         return self.check(firmware_id)
 
@@ -307,15 +311,17 @@ class Tracker:
         its project root and env; import_pio.EnvDirError (a ValueError) for anything else.
         ValueError for fixed firmware."""
         self._writable()
-        firmware = self._ctx.firmware.get(firmware_id)
-        if firmware.build_ref is None:
-            raise ValueError(f"{firmware.name} does not follow a build")
-        if firmware.source == Source.PIO_BUILD:  # .pio/build/<env>: EnvDirError is a ValueError
-            ref = env_ref(path)
-            firmware.build_ref.path, firmware.build_ref.env = str(ref.project_root), ref.env
-        else:
-            firmware.build_ref.path = str(path.resolve())
-        self._ctx.firmware.save(firmware)
+
+        def moved(firmware: Firmware) -> None:
+            if firmware.build_ref is None:
+                raise ValueError(f"{firmware.name} does not follow a build")
+            if firmware.source == Source.PIO_BUILD:  # .pio/build/<env>: EnvDirError
+                ref = env_ref(path)
+                firmware.build_ref.path, firmware.build_ref.env = str(ref.project_root), ref.env
+            else:
+                firmware.build_ref.path = str(path.resolve())
+
+        self._ctx.firmware.update(firmware_id, moved)
         self.invalidate(firmware_id)
         return self.check(firmware_id)
 

@@ -1,6 +1,7 @@
 """What another Embr process (the command line) writes shows up without selecting the
-firmware again: records and versions through the database's data_version, new firmware
-files through the file names, on activation and at every refresh round."""
+firmware again: records and versions through the database's data_version, project and
+firmware files through their names, modification times and sizes, on activation and at
+every refresh round."""
 
 import shutil
 from collections.abc import Iterator
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from embr.app import versions as app_versions
 from embr.app.context import AppContext, open_context
@@ -126,6 +127,10 @@ def test_this_window_s_own_writes_rebuild_nothing(window: EmbrWindow, refreshes:
     window.context.history.add(_record(firmware, "gui"))  # data_version stays
     window.recheck.look_outside()
     assert refreshes == []
+    window.library.rename_firmware(firmware, "renamed here")  # the file changes, but here
+    window.library.set_param(firmware, "erase_all", True)
+    window.recheck.look_outside()
+    assert refreshes == []
 
 
 def test_a_firmware_file_another_process_created_shows_in_the_sidebar(
@@ -134,8 +139,53 @@ def test_a_firmware_file_another_process_created_shows_in_the_sidebar(
     created = other.firmware.create("from the command line").id
     assert created not in _sidebar_ids(window)
     window.recheck.look_outside()
-    assert refreshes == ["tree"]  # only the sidebar
+    assert refreshes[0] == "changed"
     assert created in _sidebar_ids(window)
+
+
+def _sidebar_texts(window: EmbrWindow) -> set[str]:
+    """The labels of the top-level rows (standalone firmware are top-level)."""
+    tree = window.sidebar_panel.tree
+    found: set[str] = set()
+    for index in range(tree.topLevelItemCount()):
+        item = tree.topLevelItem(index)
+        assert item is not None
+        row = tree.itemWidget(item, 0)
+        found.update(label.text() for label in row.findChildren(QLabel))
+    return found
+
+
+def test_a_rename_by_another_process_shows_in_the_sidebar_and_the_page(
+    window: EmbrWindow, other: AppContext, refreshes: list[str]
+) -> None:
+    firmware = window.library.create_firmware("fw").id
+    window.select_firmware(firmware)
+    window.recheck.look_outside()
+    refreshes.clear()
+    other.firmware.rename(firmware, "renamed by the command line")  # same file names
+    window.recheck.look_outside()
+    assert refreshes[0] == "changed"
+    assert "renamed by the command line" in _sidebar_texts(window)
+    assert window.selection == ("firmware", firmware)
+
+
+def test_a_selection_another_process_deleted_leaves_a_blank_page_and_a_note(
+    window: EmbrWindow, other: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notes: list[tuple[str, str]] = []
+
+    def note(level: str, text: str) -> None:
+        notes.append((level, text))
+
+    monkeypatch.setattr(window, "note", note)
+    project = window.library.create_project("station").id
+    window.select_project(project)
+    window.recheck.look_outside()
+    other.projects.delete(project, other.firmware)
+    window.recheck.look_outside()
+    assert window.selection is None
+    assert window.pages.currentWidget() is window.empty_view
+    assert notes == [("info", "[library] the project shown was deleted by another Embr process")]
 
 
 def test_nothing_is_rebuilt_during_a_job_and_the_change_waits(

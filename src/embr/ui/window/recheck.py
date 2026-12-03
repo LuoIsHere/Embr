@@ -56,7 +56,7 @@ class RecheckController:
         self._round_timer.timeout.connect(self.start_round)
         self._outside = self._outside_state()
         """What another process may change, as last seen: the database's data_version and
-        the names of the project and firmware files."""
+        the project and firmware files (name, modification time, size)."""
 
     def start(self) -> None:
         """Start the periodic rounds."""
@@ -153,23 +153,46 @@ class RecheckController:
         finally:
             self._checking = False
 
-    def _outside_state(self) -> tuple[int, frozenset[str]]:
+    def _outside_state(self) -> tuple[int, frozenset[tuple[str, int, int]]]:
         context = self._window.context
-        folders = (context.paths.projects, context.paths.firmwares)
-        names = frozenset(
-            f"{folder.name}/{path.name}"
-            for folder in folders
-            if folder.is_dir()
-            for path in folder.glob("*.toml")
-        )
-        return data_version(context.database), names
+        files: set[tuple[str, int, int]] = set()
+        for folder in (context.paths.projects, context.paths.firmwares):
+            if not folder.is_dir():
+                continue
+            for path in folder.glob("*.toml"):
+                try:
+                    info = path.stat()
+                except OSError:  # removed meanwhile: seen next time
+                    continue
+                files.add((f"{folder.name}/{path.name}", info.st_mtime_ns, info.st_size))
+        return data_version(context.database), frozenset(files)
+
+    def _written_elsewhere(
+        self, before: frozenset[tuple[str, int, int]], now: frozenset[tuple[str, int, int]]
+    ) -> bool:
+        """True when a project or firmware file that differs is not as this process's own
+        last write left it."""
+        context = self._window.context
+        stores = {
+            context.paths.projects.name: context.projects,
+            context.paths.firmwares.name: context.firmware,
+        }
+        old = {key: (mtime, size) for key, mtime, size in before}
+        new = {key: (mtime, size) for key, mtime, size in now}
+        for key in old.keys() | new.keys():
+            if old.get(key) == new.get(key):
+                continue
+            folder, name = key.split("/", 1)
+            if not stores[folder].written_here(name, new.get(key)):
+                return True
+        return False
 
     def look_outside(self) -> None:
         """Another Embr process (the command line) may have written records, versions or
-        new project and firmware files: on activation and at every round, compare what it
-        can change with what was seen, and refresh only when that differs. A changed
-        database rebuilds the page (Records and Versions tabs) and the sidebar; new or
-        removed files only the sidebar. Not during a job, behind a dialog or menu, or while
+        project and firmware files (new, changed or removed): on activation and at every
+        round, compare what it can change with what was seen, and refresh the sidebar and
+        the page only when that differs. A selection whose file is gone is noted in the log
+        and the page goes blank. Not during a job, behind a dialog or menu, or while
         minimized: the difference stays and is found next time. A field being edited is
         kept, as for any refresh (EmbrWindow.refresh_workspace)."""
         w = self._window
@@ -177,11 +200,25 @@ class RecheckController:
             return
         state = self._outside_state()
         before, self._outside = self._outside, state
-        if state[0] != before[0]:
+        if state == before:
+            return
+        database = state[0] != before[0]
+        if database:
             w.context.history.changed_elsewhere()
-            w.changed()
-        elif state[1] != before[1]:
-            w.refresh_tree()
+        elif not self._written_elsewhere(before[1], state[1]):
+            # this window's own saves: the page shows them already; a new or removed file
+            # only needs the sidebar
+            if {f[0] for f in before[1]} != {f[0] for f in state[1]}:
+                w.refresh_tree()
+            return
+        selection = w.selection
+        if selection is not None:
+            kind, item_id = selection
+            paths = w.context.paths
+            folder = paths.firmwares if kind == "firmware" else paths.projects
+            if not (folder / f"{item_id}.toml").is_file():
+                w.note("info", f"[library] the {kind} shown was deleted by another Embr process")
+        w.changed()
 
     def start_round(self) -> None:
         w = self._window

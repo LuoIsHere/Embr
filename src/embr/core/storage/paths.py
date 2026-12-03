@@ -53,6 +53,11 @@ class AppPaths:
         return self.temp / "embr.lock"
 
     @property
+    def documents_lock(self) -> Path:
+        """temp/documents.lock: held while a process writes project or firmware files."""
+        return self.temp / "documents.lock"
+
+    @property
     def ports(self) -> Path:
         """temp/ports: one lock file per serial port in use (see port_lock_path)."""
         return self.temp / "ports"
@@ -197,16 +202,17 @@ def cli_temp(paths: AppPaths) -> Generator[Path]:
 
 def clear_temp(paths: AppPaths) -> None:
     """Delete everything in temp/ except what another process still uses: the instance lock
-    file, a folder whose DIR_LOCK file is locked (a running command line's temp/cli-<pid>/),
-    and a locked port lock file in temp/ports/ (a job on that port). Everything else goes,
-    unlocked leftovers of ended processes included. Never touches data/ or logs/."""
+    file, the documents lock file, a folder whose DIR_LOCK file is locked (a running command
+    line's temp/cli-<pid>/), and a locked port lock file in temp/ports/ (a job on that
+    port). Everything else goes, unlocked leftovers of ended processes included. Never
+    touches data/ or logs/."""
     # lock.py imports msvcrt at the top; importing it here keeps this module portable
     from embr.core.storage.lock import is_locked
 
     if not paths.temp.is_dir():
         return
     for child in paths.temp.iterdir():
-        if child == paths.lock_file:
+        if child in (paths.lock_file, paths.documents_lock):
             continue
         if child == paths.ports and child.is_dir() and not child.is_symlink():
             for port_lock in child.iterdir():

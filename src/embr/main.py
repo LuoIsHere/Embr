@@ -95,6 +95,7 @@ def run_gui() -> int:
 
         from embr.app.context import AppContext, open_context
         from embr.core.storage.database import DamagedDatabaseError, NewerSchemaError
+        from embr.core.storage.documents import DocumentsBusyError
         from embr.i18n import effective, set_language
         from embr.ui.adapters.settings import stored_language
         from embr.ui.window import EmbrWindow
@@ -114,6 +115,8 @@ def run_gui() -> int:
         try:
             window = EmbrWindow(context)
             crash.on_error = window.report_internal_error
+            crash.expected = (DocumentsBusyError,)
+            crash.on_expected = lambda exc: window.note("error", f"[library] {exc}")
             window.show()
             code = app.exec()
             restart = window.restart_requested

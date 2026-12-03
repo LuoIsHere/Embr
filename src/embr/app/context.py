@@ -10,6 +10,7 @@ from embr.core.history import History
 from embr.core.logs import LogBook
 from embr.core.project import ProjectStore
 from embr.core.storage.database import open_database
+from embr.core.storage.documents import DocumentsLock
 from embr.core.storage.paths import AppPaths
 from embr.core.storage.settings import Settings
 from embr.core.versions import VersionStore
@@ -48,10 +49,11 @@ def open_context(paths: AppPaths, *, cli: bool = False) -> AppContext:
     (storage.database.SchemaMismatchError when its version differs), settings.ini is
     read-only, and the daily log files are YYYY-MM-DD.cli.log."""
     database = open_database(paths.database, paths.backup, migrate=not cli)
+    documents = DocumentsLock(paths.documents_lock)
     return AppContext(
         paths=paths,
-        projects=ProjectStore(paths.projects, paths.backup),
-        firmware=FirmwareStore(paths.firmwares, paths.backup),
+        projects=ProjectStore(paths.projects, paths.backup, documents),
+        firmware=FirmwareStore(paths.firmwares, paths.backup, documents),
         database=database,
         history=History(database),
         logs=LogBook(paths.logs, suffix="cli" if cli else ""),

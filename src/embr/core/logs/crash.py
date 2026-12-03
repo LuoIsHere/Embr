@@ -2,7 +2,8 @@
 in a background thread) is written to logs/crash-<date>.log with its traceback, so it is
 never lost (the packaged Embr has no console). A crash of the interpreter itself
 (faulthandler) goes to logs/fault.log. On the main thread `on_error` is called too, for
-the window's log panel."""
+the window's log panel. An exception of an `expected` type on the main thread is no crash:
+it goes to `on_expected` alone (another Embr process kept the documents locked)."""
 
 import contextlib
 import datetime
@@ -20,6 +21,7 @@ FAULT_FILE = "fault.log"
 ExcHook = Callable[[type[BaseException], BaseException, TracebackType | None], object]
 OnError = Callable[[str, Path], None]
 """(one-line summary, crash log file)."""
+OnExpected = Callable[[BaseException], None]
 
 
 def crash_log_name(day: datetime.date) -> str:
@@ -36,6 +38,8 @@ class CrashLog:
         self._folder = folder
         self._clock = clock
         self.on_error: OnError | None = None
+        self.expected: tuple[type[BaseException], ...] = ()
+        self.on_expected: OnExpected | None = None
         self._previous: ExcHook | None = None
         self._previous_thread: Callable[[threading.ExceptHookArgs], object] | None = None
         self._fault: TextIO | None = None
@@ -60,6 +64,7 @@ class CrashLog:
             self._fault.close()
             self._fault = None
         self.on_error = None
+        self.on_expected = None
 
     def write(
         self,
@@ -95,12 +100,17 @@ class CrashLog:
         tb: TracebackType | None,
         thread: threading.Thread | None,
     ) -> None:
+        main = thread is threading.main_thread()
+        if main and self.on_expected is not None and isinstance(exc, self.expected):
+            with contextlib.suppress(Exception):  # reporting must never raise again
+                self.on_expected(exc)
+            return
         where = f"thread {thread.name}" if thread is not None else "unknown thread"
         try:
             path = self.write(kind, exc, tb, where)
         except OSError:
             return  # nowhere to write it; the default hook still prints it in a console
-        if self.on_error is not None and thread is threading.main_thread():
+        if self.on_error is not None and main:
             with contextlib.suppress(Exception):  # reporting must never raise again
                 self.on_error(f"{kind.__name__}: {exc}", path)
 

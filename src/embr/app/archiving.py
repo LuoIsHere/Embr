@@ -129,12 +129,20 @@ class Archiver:
             note=entry.note,
             source_firmware=firmware.name,
         )
+        changed = f"{entry.name} changed while it was being archived"
         if record.sha256 != entry.sha256:  # changed between the check and the copy
-            raise PlanError(f"{entry.name} changed while it was being archived")
-        entry.file = archive_ref(record.sha256)
-        self._ctx.firmware.save(firmware)
+            raise PlanError(changed)
+
+        def point(latest: Firmware) -> Entry:  # the copy took a while: on the latest file
+            found = next((e for e in latest.entries if e.id == entry_id), None)
+            if found is None or found.sha256 != record.sha256:
+                raise PlanError(changed)
+            found.file = archive_ref(record.sha256)
+            return found
+
+        pointed = self._ctx.firmware.update(firmware_id, point)
         self._tracker.invalidate(firmware_id)
-        return entry
+        return pointed
 
     def usage(self) -> list[ArchiveUsage]:
         """Every indexed archive file with the firmware referring to it, in the archive

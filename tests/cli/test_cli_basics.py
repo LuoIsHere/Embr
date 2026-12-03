@@ -15,6 +15,7 @@ from embr.cli import info, session
 from embr.cli.output import CliError, display_width, table
 from embr.core.serial import ConnectionType, PortInfo
 from embr.core.storage.database import DB_SCHEMA_VERSION
+from embr.core.storage.documents import DocumentsBusyError
 from embr.core.storage.paths import AppPaths
 
 REPO = Path(__file__).parents[2]
@@ -99,6 +100,20 @@ def test_an_unexpected_error_fails_with_its_trace(
         "message": "Internal error: RuntimeError('boom')",
     }
     assert "Traceback" in ran.err
+
+
+def test_documents_kept_locked_by_another_process_fail_without_a_trace(
+    run: Callable[..., Ran], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy() -> list[PortInfo]:
+        raise DocumentsBusyError
+
+    monkeypatch.setattr(info, "list_ports", busy)
+    ran = run("ports", "--json")
+    assert ran.code == 1
+    assert ran.json["error"]["code"] == "failed"
+    assert "another Embr process" in ran.json["error"]["message"]
+    assert "Traceback" not in ran.err
 
 
 def test_worker_is_handed_on_before_anything_else(monkeypatch: pytest.MonkeyPatch) -> None:

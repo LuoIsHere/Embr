@@ -9,6 +9,7 @@ from embr.core.firmware.model import FIRMWARE_SCHEMA_VERSION, Firmware, Source
 from embr.core.firmware.serialize import firmware_from_doc, firmware_to_doc
 from embr.core.storage.documents import (
     Document,
+    DocumentsLock,
     DocumentStore,
     LoadedDocument,
     Migration,
@@ -39,9 +40,13 @@ def now() -> str:
 class FirmwareStore(DocumentStore[Firmware]):
     """data/firmwares/<id>.toml, one file per firmware (see DocumentStore for caching)."""
 
-    def __init__(self, directory: Path, backup_root: Path) -> None:
+    def __init__(self, directory: Path, backup_root: Path, lock: DocumentsLock) -> None:
         super().__init__(
-            directory, backup_root, current=FIRMWARE_SCHEMA_VERSION, migrations=_MIGRATIONS
+            directory,
+            backup_root,
+            current=FIRMWARE_SCHEMA_VERSION,
+            migrations=_MIGRATIONS,
+            lock=lock,
         )
 
     def all(self) -> list[Firmware]:
@@ -66,21 +71,22 @@ class FirmwareStore(DocumentStore[Firmware]):
     ) -> Firmware:
         """New firmware, saved. The name is made unique within its scope (the project, or
         all standalone firmware) with " (2)", " (3)" suffixes."""
-        stamp = now()
-        firmware = Firmware(
-            id=new_id(),
-            name=unique_name(name, self._names(project_id)),
-            project_id=project_id,
-            device=device if project_id is not None else "",
-            source=source,
-            before=before,
-            after=after,
-            erase_all=erase_all,
-            created_at=stamp,
-            updated_at=stamp,
-        )
-        self.save(firmware)
-        return firmware
+        with self.lock.writing():
+            stamp = now()
+            firmware = Firmware(
+                id=new_id(),
+                name=unique_name(name, self._names(project_id)),
+                project_id=project_id,
+                device=device if project_id is not None else "",
+                source=source,
+                before=before,
+                after=after,
+                erase_all=erase_all,
+                created_at=stamp,
+                updated_at=stamp,
+            )
+            self.save(firmware)
+            return firmware
 
     def save(self, firmware: Firmware) -> None:
         """Write the TOML file and update updated_at. ReadOnlyError if read_only."""
@@ -93,10 +99,11 @@ class FirmwareStore(DocumentStore[Firmware]):
 
     def rename(self, firmware_id: str, name: str) -> Firmware:
         """Rename, made unique within the firmware's scope."""
-        firmware = self.get(firmware_id)
-        firmware.name = unique_name(name, self._names(firmware.project_id, exclude=firmware_id))
-        self.save(firmware)
-        return firmware
+        with self.lock.writing():
+            firmware = self.get(firmware_id)
+            firmware.name = unique_name(name, self._names(firmware.project_id, exclude=firmware_id))
+            self.save(firmware)
+            return firmware
 
     def move(self, firmware_id: str, project_id: str | None, device: str = "") -> Firmware:
         """Set project and group (None project = standalone, which also clears the group).
@@ -109,23 +116,24 @@ class FirmwareStore(DocumentStore[Firmware]):
         """move() for each firmware in turn (each name made unique against the scope as the
         earlier ones left it), reading the firmware files once. KeyError for an unknown
         id; ReadOnlyError for a firmware of a newer Embr (the ones before it are moved)."""
-        everything = {f.id: f for f in self.all()}
-        moved: list[Firmware] = []
-        for firmware_id in firmware_ids:
-            if firmware_id not in everything:
-                raise KeyError(firmware_id)
-            firmware = everything[firmware_id]
-            taken = [
-                f.name
-                for f in everything.values()
-                if f.project_id == project_id and f.id != firmware_id
-            ]
-            firmware.project_id = project_id
-            firmware.device = device if project_id is not None else ""
-            firmware.name = unique_name(firmware.name, taken)
-            self.save(firmware)
-            moved.append(firmware)
-        return moved
+        with self.lock.writing():
+            everything = {f.id: f for f in self.all()}
+            moved: list[Firmware] = []
+            for firmware_id in firmware_ids:
+                if firmware_id not in everything:
+                    raise KeyError(firmware_id)
+                firmware = everything[firmware_id]
+                taken = [
+                    f.name
+                    for f in everything.values()
+                    if f.project_id == project_id and f.id != firmware_id
+                ]
+                firmware.project_id = project_id
+                firmware.device = device if project_id is not None else ""
+                firmware.name = unique_name(firmware.name, taken)
+                self.save(firmware)
+                moved.append(firmware)
+            return moved
 
     def delete(self, firmware_id: str) -> None:
         """Delete the firmware file. Archive files and flash records are not touched."""

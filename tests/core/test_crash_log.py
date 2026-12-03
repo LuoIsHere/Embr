@@ -82,6 +82,34 @@ def test_ctrl_c_and_a_failing_reporter_write_nothing_more(crash: CrashLog, tmp_p
     assert text.count("===") == 1
 
 
+class _Expected(OSError):
+    pass
+
+
+def test_an_expected_exception_is_only_noted(crash: CrashLog, tmp_path: Path) -> None:
+    """On the main thread an exception of an expected type (the documents lock stayed
+    taken) goes to on_expected alone: no crash log, no error report."""
+    noted: list[BaseException] = []
+    reported: list[str] = []
+    crash.expected = (_Expected,)
+    crash.on_expected = noted.append
+    crash.on_error = lambda summary, _path: reported.append(summary)
+    _report(_Expected)
+    assert [str(e) for e in noted] == ["x"]
+    assert reported == []
+    assert not (tmp_path / "logs" / crash_log_name(NOW.date())).exists()
+
+    worker = threading.Thread(target=_report_expected_in_thread, name="reader")
+    worker.start()
+    worker.join()  # in another thread it is a crash like any other
+    assert len(noted) == 1
+    assert "_Expected" in (tmp_path / "logs" / crash_log_name(NOW.date())).read_text("utf-8")
+
+
+def _report_expected_in_thread() -> None:
+    raise _Expected("in a thread")
+
+
 def test_uninstall_puts_the_previous_hooks_back(tmp_path: Path) -> None:
     before = (sys.excepthook, threading.excepthook)
     log = CrashLog(tmp_path / "logs")

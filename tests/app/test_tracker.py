@@ -28,7 +28,10 @@ from embr.app.flashplan import PlanError
 from embr.app.library import Library
 from embr.app.tracking import SETTLE_SECONDS, BuildChangedError, Tracker
 from embr.core.firmware.filecache import FileCache
+from embr.core.firmware.model import Firmware
+from embr.core.firmware.store import FirmwareStore
 from embr.core.firmware.tracking import EntryMark, ResolveState, digest
+from embr.core.storage.documents import DocumentsLock
 from embr.i18n import Language, current, set_language, tr
 
 APP = "app:hello_esp32s3.bin"
@@ -90,6 +93,33 @@ def test_content_change_is_followed_and_saved(context: AppContext, tmp_path: Pat
     rig.tracker.mark_seen(rig.firmware_id)
     cached = rig.tracker.cached(rig.firmware_id)
     assert cached is not None and cached.updated_at is None
+
+
+def test_accepting_a_build_keeps_a_rename_made_meanwhile(
+    context: AppContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another process (its own lock handle) renames the firmware while the build is being
+    read: the accepted build is saved on top of that rename, not over it."""
+    rig = _rig(context, tmp_path)
+    rig.tracker.check(rig.firmware_id)
+    before = context.firmware.get(rig.firmware_id).last_resolved
+    other = FirmwareStore(
+        context.paths.firmwares, context.paths.backup, DocumentsLock(context.paths.documents_lock)
+    )
+    evaluate = rig.tracker._evaluate  # pyright: ignore[reportPrivateUsage]
+
+    def renamed_meanwhile(firmware: Firmware, now: datetime.datetime) -> object:
+        found = evaluate(firmware, now)
+        other.rename(rig.firmware_id, "renamed elsewhere")
+        return found
+
+    monkeypatch.setattr(rig.tracker, "_evaluate", renamed_meanwhile)
+    flip_last_byte(rig.app)
+    rig.clock.advance(10)
+    assert rig.tracker.check(rig.firmware_id).state is ResolveState.UPDATED
+    saved = context.firmware.get(rig.firmware_id)
+    assert saved.name == "renamed elsewhere"
+    assert saved.last_resolved != before
 
 
 def test_recently_written_file_means_building(context: AppContext, tmp_path: Path) -> None:

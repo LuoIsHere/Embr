@@ -30,6 +30,7 @@ from embr.core.firmware.store import (
     default_name_from_files,
 )
 from embr.core.storage import documents as documents_module
+from embr.core.storage.documents import DocumentsLock
 from embr.core.storage.ids import new_id
 
 APP = IDF / "esp32s3_ota_custom/build/ota_custom.bin"
@@ -39,11 +40,13 @@ ASSETS = FIXTURES / "synthetic/attachments/assets_fits.bin"
 @pytest.fixture
 def store(tmp_path: Path) -> FirmwareStore:
     (tmp_path / "firmwares").mkdir()
-    return FirmwareStore(tmp_path / "firmwares", tmp_path / "backup")
+    return FirmwareStore(
+        tmp_path / "firmwares", tmp_path / "backup", DocumentsLock(tmp_path / "documents.lock")
+    )
 
 
 def _reopen(store: FirmwareStore) -> FirmwareStore:
-    return FirmwareStore(store.directory, store.backup_root)
+    return FirmwareStore(store.directory, store.backup_root, store.lock)
 
 
 def _comparable(fw: Firmware, *ignore: str) -> dict[str, object]:

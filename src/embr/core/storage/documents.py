@@ -2,9 +2,11 @@
 
 import datetime
 import shutil
+import threading
 import tomllib
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -153,6 +155,55 @@ def save_document(path: Path, data: Document, *, current: int) -> None:
     write_whole(path, tomli_w.dumps(doc).encode("utf-8"))
 
 
+DOCUMENTS_TIMEOUT = 5.0
+"""Seconds a write waits for another Embr process to finish writing documents."""
+
+
+class DocumentsBusyError(OSError):
+    """Another Embr process kept the project and firmware files locked longer than
+    DOCUMENTS_TIMEOUT; nothing was written."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "another Embr process is writing project or firmware files; try again in a moment"
+        )
+
+
+class DocumentsLock:
+    """One lock for all project and firmware files of an Embr folder (temp/documents.lock):
+    a write holds it from reading the latest document to saving it, so a write of another
+    process (the window, a command line) is never lost. Re-entrant within a process, so a
+    write may call others (rename_group moves firmware)."""
+
+    def __init__(self, path: Path, timeout: float = DOCUMENTS_TIMEOUT) -> None:
+        # lock.py imports msvcrt at the top; importing it here keeps this module portable
+        from embr.core.storage.lock import FileLock
+
+        self._file = FileLock(path)
+        self._timeout = timeout
+        self._mutex = threading.RLock()
+        self._depth = 0
+
+    @contextmanager
+    def writing(self) -> Generator[None]:
+        """Hold the lock for the block. DocumentsBusyError after waiting `timeout` seconds
+        (for another process, or another thread of this one)."""
+        if not self._mutex.acquire(timeout=self._timeout):
+            raise DocumentsBusyError
+        try:
+            if self._depth == 0 and not self._file.acquire(self._timeout):
+                raise DocumentsBusyError
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+                if self._depth == 0:
+                    self._file.release()
+        finally:
+            self._mutex.release()
+
+
 _Stamp = tuple[int, int, int]
 """st_mtime_ns, st_size, st_ino of a document file."""
 
@@ -162,7 +213,7 @@ class DocumentStore[T](ABC):
     firmware). Parsed documents are kept by the file's stat (modification time, size, file
     id): a file is parsed again only after it changed on disk (a save replaces it). Every
     read builds new objects from them with _build(), so changing one never touches what is
-    kept."""
+    kept. Every write holds `lock` (shared by the stores of one Embr folder)."""
 
     def __init__(
         self,
@@ -171,9 +222,14 @@ class DocumentStore[T](ABC):
         *,
         current: int,
         migrations: Mapping[int, Migration],
+        lock: DocumentsLock,
     ) -> None:
         self.directory = directory
         self.backup_root = backup_root
+        self.lock = lock
+        self._written: dict[str, tuple[int, int] | None] = {}
+        """File name -> (st_mtime_ns, st_size) right after this process last wrote it; None
+        after it deleted it. Tells this process's own writes from those of others."""
         self._current = current
         self._migrations = migrations
         self._damaged: list[DamagedDocument] = []
@@ -183,6 +239,25 @@ class DocumentStore[T](ABC):
     def _build(self, loaded: LoadedDocument) -> T:
         """A new object from a document. ValueError, KeyError or TypeError for one that
         does not convert: its file counts as damaged."""
+
+    @abstractmethod
+    def save(self, item: T, /) -> None:
+        """Write the document of `item` (under the lock)."""
+
+    def update[R](self, item_id: str, change: Callable[[T], R]) -> R:
+        """Read the latest document, apply `change` to it and save it, all under the lock,
+        so a write of another process in between is kept. Returns what `change` returned.
+        KeyError if missing; DocumentsBusyError when the lock stays taken."""
+        with self.lock.writing():
+            item = self.get(item_id)
+            result = change(item)
+            self.save(item)
+            return result
+
+    def written_here(self, name: str, stat: tuple[int, int] | None) -> bool:
+        """True when the file `name` (None: absent) is as this process last left it, so a
+        difference found in it is not another process's write."""
+        return name in self._written and self._written[name] == stat
 
     def damaged(self) -> list[DamagedDocument]:
         """Files the last all() could not read."""
@@ -213,15 +288,21 @@ class DocumentStore[T](ABC):
         return found
 
     def _write(self, item_id: str, data: Document) -> None:
-        save_document(self._path(item_id), data, current=self._current)
+        with self.lock.writing():
+            path = self._path(item_id)
+            save_document(path, data, current=self._current)
+            info = path.stat()
+            self._written[path.name] = (info.st_mtime_ns, info.st_size)
 
     def _delete_file(self, item_id: str) -> None:
         """Remove the document. KeyError when there is none."""
-        path = self._path(item_id)
-        if not path.is_file():
-            raise KeyError(item_id)
-        path.unlink()
-        self._parsed.pop(path, None)
+        with self.lock.writing():
+            path = self._path(item_id)
+            if not path.is_file():
+                raise KeyError(item_id)
+            path.unlink()
+            self._parsed.pop(path, None)
+            self._written[path.name] = None
 
     def _path(self, item_id: str) -> Path:
         return self.directory / f"{item_id}.toml"

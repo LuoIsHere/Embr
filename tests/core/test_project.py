@@ -17,6 +17,7 @@ from embr.core.project import (
     ProjectStore,
 )
 from embr.core.storage import documents as documents_module
+from embr.core.storage.documents import DocumentsLock
 
 Stores = tuple[ProjectStore, FirmwareStore]
 
@@ -25,9 +26,10 @@ Stores = tuple[ProjectStore, FirmwareStore]
 def stores(tmp_path: Path) -> Stores:
     for name in ("projects", "firmwares", "backup"):
         (tmp_path / name).mkdir()
+    lock = DocumentsLock(tmp_path / "documents.lock")  # one per Embr folder, shared
     return (
-        ProjectStore(tmp_path / "projects", tmp_path / "backup"),
-        FirmwareStore(tmp_path / "firmwares", tmp_path / "backup"),
+        ProjectStore(tmp_path / "projects", tmp_path / "backup", lock),
+        FirmwareStore(tmp_path / "firmwares", tmp_path / "backup", lock),
     )
 
 
@@ -44,7 +46,7 @@ def test_project_round_trip(stores: Stores) -> None:
     project.devices = ["Board A", "Board B"]
     projects.save(project)
 
-    reloaded = ProjectStore(projects.directory, projects.backup_root).get(project.id)
+    reloaded = ProjectStore(projects.directory, projects.backup_root, projects.lock).get(project.id)
     assert _comparable(reloaded) == _comparable(project)
     assert not reloaded.read_only
 
@@ -97,7 +99,7 @@ def test_unchanged_project_files_are_parsed_once(
     projects, _ = stores
     for name in ("A", "B"):
         projects.create(name)
-    reopened = ProjectStore(projects.directory, projects.backup_root)
+    reopened = ProjectStore(projects.directory, projects.backup_root, projects.lock)
     parsed: list[Path] = []
     load = documents_module.load_document
 
@@ -123,7 +125,7 @@ def test_delete_project_reads_each_firmware_file_once(
     for i in range(6):
         projects.create_firmware(firmware, project.id, f"App {i}")
     firmware.create("Other")
-    reopened = FirmwareStore(firmware.directory, firmware.backup_root)
+    reopened = FirmwareStore(firmware.directory, firmware.backup_root, firmware.lock)
     parsed: list[Path] = []
     load = documents_module.load_document
 
@@ -196,9 +198,9 @@ def test_empty_group_is_saved_and_duplicates_rejected(stores: Stores) -> None:
     projects, _ = stores
     project = projects.create("P")
     projects.add_group(project.id, "Board A")
-    assert ProjectStore(projects.directory, projects.backup_root).get(project.id).devices == [
-        "Board A"
-    ]
+    assert ProjectStore(projects.directory, projects.backup_root, projects.lock).get(
+        project.id
+    ).devices == ["Board A"]
     with pytest.raises(DuplicateGroupError):
         projects.add_group(project.id, "Board A")
 
@@ -255,7 +257,7 @@ def test_reorder_groups_keeps_the_new_order(stores: Stores) -> None:
     for name in ("A", "B", "C"):
         projects.add_group(project.id, name)
     projects.reorder_groups(project.id, ["C", "A", "B"])
-    reloaded = ProjectStore(projects.directory, projects.backup_root).get(project.id)
+    reloaded = ProjectStore(projects.directory, projects.backup_root, projects.lock).get(project.id)
     assert reloaded.devices == ["C", "A", "B"]
 
 
