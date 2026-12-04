@@ -10,6 +10,7 @@ from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QTreeWidgetItem
 
+from embr.app.sorting import SortMode
 from embr.core.project import PROJECT_SCHEMA_VERSION
 from embr.ui import motion, reorder
 from embr.ui.reorder import Block, Slide
@@ -353,16 +354,63 @@ def test_a_refresh_during_a_drag_waits_for_the_drop(window: EmbrWindow) -> None:
     assert sum(1 for n in kinds if n is not None and n.kind == "project") == 3
 
 
-def test_a_firmware_row_is_not_reordered(window: EmbrWindow) -> None:
+def _firmware_row(tree: FirmwareTree, name: str) -> QTreeWidgetItem:
+    window = tree.window()
+    assert isinstance(window, EmbrWindow)
+    for index in range(tree.topLevelItemCount()):
+        item = tree.topLevelItem(index)
+        node = tree.node(item)
+        if (
+            item is not None
+            and node is not None
+            and node.firmware_id is not None
+            and window.library.firmware(node.firmware_id).name == name
+        ):
+            return item
+    raise AssertionError(f"no firmware row {name}")
+
+
+def _in_group(window: EmbrWindow, project_id: str, group: str) -> list[str]:
+    project = next(p for p in window.library.tree().projects if p.id == project_id)
+    return [f.name for g in project.groups if g.name == group for f in g.firmware]
+
+
+def test_firmware_rows_reorder_within_their_group(window: EmbrWindow) -> None:
     project_id = _station(window)
+    for name in ("main-b", "main-c"):
+        window.library.create_firmware(name, project_id, "Main")
     tree = _shown(window)
-    firmware = next(
-        tree.node(tree.topLevelItem(i))
-        for i in range(tree.topLevelItemCount())
-        if (n := tree.node(tree.topLevelItem(i))) is not None and n.kind == "firmware"
+    assert _in_group(window, project_id, "Main") == ["main-b", "main-c", "main-fw"]
+
+    _drag(
+        tree,
+        _at(tree, _firmware_row(tree, "main-fw")),
+        _at(tree, _firmware_row(tree, "main-b"), -10),
     )
-    assert firmware is not None and not tree._can_sort(firmware)
+
+    assert _in_group(window, project_id, "Main") == ["main-fw", "main-b", "main-c"]
     assert _groups(window, project_id) == ["Main", "Display", "Radio"]
+
+
+def test_a_firmware_dragged_onto_another_group_moves_there_last(window: EmbrWindow) -> None:
+    project_id = _station(window)
+    window.library.create_firmware("radio-z", project_id, "Radio")
+    tree = _shown(window)
+
+    _drag(tree, _at(tree, _firmware_row(tree, "main-fw")), _at(tree, _row(tree, "group", "Radio")))
+
+    assert _in_group(window, project_id, "Main") == []
+    assert _in_group(window, project_id, "Radio") == ["radio-fw", "radio-z", "main-fw"]
+
+
+def test_firmware_rows_are_not_reordered_in_an_automatic_order(window: EmbrWindow) -> None:
+    _station(window)
+    tree = _shown(window)
+    firmware = tree.node(_firmware_row(tree, "main-fw"))
+    assert firmware is not None and tree._can_sort(firmware)  # pyright: ignore[reportPrivateUsage]
+
+    window.sidebar_panel.set_sort(SortMode.NAME)
+    assert not tree._can_sort(firmware)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_drag_keeps_the_selection(window: EmbrWindow) -> None:

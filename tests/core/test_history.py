@@ -242,3 +242,29 @@ def test_result_from_event(event: ResultEvent | ErrorEvent, expected: RecordResu
 def test_normalize_mac_rejects_bad_input(text: str) -> None:
     with pytest.raises(ValueError):
         normalize_mac(text)
+
+
+def test_latest_flashes_per_firmware(history: History) -> None:
+    history.add(_record(timestamp="2026-10-29T10:00:00"))
+    history.add(_record(timestamp="2026-10-30T10:00:00", result=RecordResult.FAILED))
+    history.add(
+        _record(firmware_id="F2", timestamp="2026-10-31T10:00:00", result=RecordResult.CANCELLED)
+    )
+    history.add(
+        _record(firmware_id="DUMP", operation=Operation.READ_FLASH, timestamp="2026-11-01T10:00:00")
+    )
+
+    assert history.latest_flashes() == {
+        FIRMWARE: ("2026-10-30T10:00:00", "2026-10-29T10:00:00"),
+        "F2": ("2026-10-31T10:00:00", None),
+    }
+
+
+def test_selections_keep_the_latest_click_until_forgotten(history: History) -> None:
+    assert history.record_selection(FIRMWARE, "2026-10-29T10:00:00")
+    assert history.record_selection(FIRMWARE, "2026-10-30T10:00:00")
+    assert history.record_selection("F2", "2026-10-29T11:00:00")
+    assert history.selections() == {FIRMWARE: "2026-10-30T10:00:00", "F2": "2026-10-29T11:00:00"}
+
+    history.forget_selection(FIRMWARE)
+    assert history.selections() == {"F2": "2026-10-29T11:00:00"}

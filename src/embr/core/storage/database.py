@@ -10,6 +10,8 @@ from pathlib import Path
 from embr.core.storage.documents import backup_folder
 
 DB_SCHEMA_VERSION = 3
+BUSY_TIMEOUT_S = 5
+"""How long a connection waits for another process's write before giving up."""
 """Version 1 tables: flash_records, record_entries, archive_files,
 archive_names. Version 2: flash_records.operation (flash / erase / read_flash). Version 3:
 versions, version_entries, version_counters; flash_records.origin (gui / cli) and
@@ -69,7 +71,7 @@ def open_database(path: Path, backup_root: Path, *, migrate: bool = True) -> sql
     # The GUI and the command line may use the same file at once: a writer waits up to 5 s
     # for the other process's transaction instead of failing at once. The rollback journal
     # is kept (no WAL), because WAL is unsafe when the folder is on a network share.
-    connection = sqlite3.connect(path, timeout=5)
+    connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_S)
     connection.execute("PRAGMA foreign_keys = ON")
     while version < DB_SCHEMA_VERSION:
         _migrate(connection, version)
@@ -163,6 +165,7 @@ _MIGRATIONS: dict[int, str] = {
     # files live in the archive (archive_files only, no archive_names rows). seq numbers
     # come from version_counters, never from max(seq) + 1, so a deleted number is not
     # given out again. Records made before this step all came from the GUI.
+    # firmware_selections: when each firmware was last clicked in the sidebar (a sort key).
     2: """
     CREATE TABLE versions (
         id TEXT PRIMARY KEY,
@@ -202,5 +205,9 @@ _MIGRATIONS: dict[int, str] = {
     ALTER TABLE flash_records ADD COLUMN origin TEXT NOT NULL DEFAULT 'gui';
     ALTER TABLE flash_records ADD COLUMN version_id TEXT;
     CREATE INDEX flash_records_version ON flash_records (version_id);
+    CREATE TABLE firmware_selections (
+        firmware_id TEXT PRIMARY KEY,
+        selected_at TEXT NOT NULL
+    );
     """,
 }

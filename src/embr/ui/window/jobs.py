@@ -284,6 +284,7 @@ class JobController:
             )
             if outcome.result == RecordResult.CANCELLED:
                 self._window.note("warning", "Flash content may be incomplete.")
+            self._window.reload_sort_times()
         self._window.changed()
 
     def board_job(self, kind: JobKind) -> None:

@@ -410,7 +410,13 @@ def test_v2_database_migrates_with_backup(tmp_path: Path, monkeypatch: pytest.Mo
     finally:
         connection.close()
     assert rows == [("R1", "erase", "gui", None)]
-    assert {"versions", "version_entries", "version_counters", "flash_records_version"} <= tables
+    assert {
+        "versions",
+        "version_entries",
+        "version_counters",
+        "flash_records_version",
+        "firmware_selections",
+    } <= tables
     assert [b.read_bytes() for b in _backup_files(tmp_path / "backup")] == [original]
 
 

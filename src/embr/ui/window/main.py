@@ -34,6 +34,7 @@ from embr.app.operations import (
     Operations,
 )
 from embr.app.pio import PioConfigs
+from embr.app.sorting import SortMode
 from embr.app.tracking import Tracker, TrackStatus
 from embr.core.firmware.model import Firmware
 from embr.core.firmware.tracking import ChangeKind, ResolveState
@@ -102,6 +103,10 @@ class EmbrWindow(FrameWindow):
         """(firmware id, checked_at) of resolutions whose app rename was logged."""
         self._selection: tuple[str, str] | None = None
         self._query = ""
+        self._sort = self._library.sort_mode()
+        self._sort_times = self._library.sort_times()
+        """The times the sidebar sorts by, as read at the last re-sort: a click or a record
+        written meanwhile does not move rows (see reload_sort_times())."""
         self.jobs = JobController(self)
         self.right_panel = ConnectionPresenter(self)
         self.library_actions = LibraryActions(self)
@@ -153,6 +158,9 @@ class EmbrWindow(FrameWindow):
         self.sidebar_panel.firmware_selected.connect(self.select_firmware)
         self.sidebar_panel.project_selected.connect(self.select_project)
         self.sidebar_panel.query_changed.connect(self._search)
+        self.sidebar_panel.set_sort(self._sort)
+        self.sidebar_panel.sort_changed.connect(self._sort_by)
+        self.sidebar_panel.firmware_clicked.connect(self._library.record_selection)
         self.sidebar_panel.new_firmware.connect(self.library_actions.new_firmware)
         self.sidebar_panel.new_project.connect(self.library_actions.new_project)
         self.sidebar_panel.import_idf.connect(self.library_actions.import_idf)
@@ -170,6 +178,7 @@ class EmbrWindow(FrameWindow):
         self.sidebar_panel.tree.move_requested.connect(self.library_actions.move)
         self.sidebar_panel.projects_reordered.connect(self.library_actions.reorder_projects)
         self.sidebar_panel.groups_reordered.connect(self.library_actions.reorder_groups)
+        self.sidebar_panel.firmware_reordered.connect(self.library_actions.reorder_firmware)
         self.connection.port_changed.connect(self.right_panel.port_changed)
         self.connection.baud_changed.connect(self.right_panel.refresh)
         self.connection.identify_clicked.connect(self.jobs.identify)
@@ -427,7 +436,8 @@ class EmbrWindow(FrameWindow):
         return self._selection[1] if self._selection and self._selection[0] == "firmware" else None
 
     def first_firmware(self) -> str | None:
-        tree = self._library.tree()
+        """The firmware at the top of the sidebar (search aside)."""
+        tree = self._library.tree(sort=self._sort, times=self._sort_times)
         for project in tree.projects:
             for group in project.groups:
                 if group.firmware:
@@ -439,7 +449,7 @@ class EmbrWindow(FrameWindow):
             return
         snapshot = self.memory.snapshot
         self.sidebar_panel.show_tree(
-            self._library.tree(self._query),
+            self._library.tree(self._query, self._sort, self._sort_times),
             self._selection,
             self._library.mismatches(snapshot.info) if snapshot else {},
             self.ops.running_firmware_id,
@@ -583,6 +593,17 @@ class EmbrWindow(FrameWindow):
 
     def _search(self, text: str) -> None:
         self._query = text
+        self.refresh_tree()
+
+    def _sort_by(self, mode: SortMode) -> None:
+        self._sort = mode
+        self._library.set_sort_mode(mode)
+        self.reload_sort_times()
+
+    def reload_sort_times(self) -> None:
+        """Re-sort by the times as they are now: on a change of order and when a flash of this
+        window ended. Between those the rows stay put."""
+        self._sort_times = self._library.sort_times()
         self.refresh_tree()
 
     def current_placement(self) -> tuple[str | None, str]:

@@ -270,6 +270,7 @@ class LibraryActions:
             self.read_only_notice(before.name)
             return
         moved = self._window.library.move_firmware(firmware_id, target, device)
+        self._to_the_end(moved.id, target, device)
         if target is None:
             where = "standalone"
         else:
@@ -278,6 +279,26 @@ class LibraryActions:
             )
         self._window.note("dim", f"[move] '{moved.name}' → {where}")
         self._window.changed()
+
+    def _to_the_end(self, firmware_id: str, project_id: str | None, device: str) -> None:
+        """A moved firmware comes last in the manual order of its new list."""
+        library = self._window.library
+        tree = library.tree()
+        if project_id is None:
+            members = [f.id for f in tree.standalone]
+        else:
+            project = next((p for p in tree.projects if p.id == project_id), None)
+            groups = project.groups if project is not None else ()
+            members = [f.id for g in groups if g.name == device for f in g.firmware]
+            if not members:  # a group name that is not declared: shown ungrouped
+                members = [f.id for g in groups if g.name == "" for f in g.firmware]
+        library.place_firmware([*(i for i in members if i != firmware_id), firmware_id])
+
+    def reorder_firmware(self, firmware_ids: list[str]) -> None:
+        """Firmware dragged into a new order within their list (settings.ini); allowed for
+        locked and read-only firmware, whose files are not written."""
+        self._window.library.place_firmware(firmware_ids)
+        self._window.refresh_tree()
 
     def reorder_projects(self, project_ids: list[str]) -> None:
         """Projects dragged into a new order in the sidebar (settings.ini)."""

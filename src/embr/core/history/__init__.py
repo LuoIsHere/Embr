@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from embr.core.flasher.protocol import ErrorEvent, ResultEvent
+from embr.core.storage.database import BUSY_TIMEOUT_S
+
+SELECTION_WAIT_MS = 200
 
 
 class Operation(StrEnum):
@@ -182,6 +185,49 @@ class History:
             clause += " LIMIT ? OFFSET ?"
             params += [-1 if limit is None else limit, offset]
         return self._select(clause, params)
+
+    def latest_flashes(self) -> dict[str, tuple[str, str | None]]:
+        """Per firmware id: the time of its latest flash (any result) and of its latest
+        successful flash (None when none succeeded). Flash records only: a read_flash
+        record's firmware is the dump it created, not a firmware that was flashed."""
+        rows = self._db.execute(
+            "SELECT firmware_id, MAX(timestamp),"
+            " MAX(CASE WHEN result = ? THEN timestamp END)"
+            " FROM flash_records WHERE operation = ? AND firmware_id IS NOT NULL"
+            " GROUP BY firmware_id",
+            (RecordResult.OK.value, Operation.FLASH.value),
+        ).fetchall()
+        return {str(r[0]): (str(r[1]), _opt_str(r[2])) for r in rows}
+
+    def selections(self) -> dict[str, str]:
+        """Per firmware id: when it was last clicked in the sidebar."""
+        rows = self._db.execute("SELECT firmware_id, selected_at FROM firmware_selections")
+        return {str(r[0]): str(r[1]) for r in rows.fetchall()}
+
+    def record_selection(self, firmware_id: str, at: str) -> bool:
+        """Note that the firmware was clicked at `at`. Waits at most SELECTION_WAIT_MS for
+        another process's write and then gives up (False): a lost click only makes a sort
+        key older, and the click must not stall the window."""
+        try:
+            self._db.execute(f"PRAGMA busy_timeout = {SELECTION_WAIT_MS}")
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO firmware_selections (firmware_id, selected_at) VALUES (?, ?)"
+                    " ON CONFLICT (firmware_id) DO UPDATE SET selected_at = excluded.selected_at",
+                    (firmware_id, at),
+                )
+        except sqlite3.OperationalError:
+            return False
+        finally:
+            self._db.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_S * 1000}")
+        return True
+
+    def forget_selection(self, firmware_id: str) -> None:
+        """The firmware was deleted."""
+        with self._db:
+            self._db.execute(
+                "DELETE FROM firmware_selections WHERE firmware_id = ?", (firmware_id,)
+            )
 
     def count(self, *, firmware_id: str) -> int:
         """The number of records of the firmware."""

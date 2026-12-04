@@ -19,6 +19,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QColor,
     QContextMenuEvent,
     QDrag,
@@ -48,9 +49,10 @@ from PySide6.QtWidgets import (
 )
 
 from embr.app.library import ARCHIVE_ORIGIN, FirmwareFlag, FirmwareRow, Tree
+from embr.app.sorting import SortMode
 from embr.core import chipinfo
 from embr.core.firmware.model import Source
-from embr.i18n import tr
+from embr.i18n import N_, tr
 from embr.ui import icons, motion, reorder
 from embr.ui.reorder import EDGE, SCROLL_STEP, Block, Colors, Overlay
 from embr.ui.theme import LIGHT, Palette, caption_font
@@ -82,7 +84,7 @@ class _Sort:
     """A reorder in progress."""
 
     project_id: str | None
-    """The project whose groups are reordered; None: the projects are."""
+    """The project whose groups are reordered; None: the projects are (or firmware)."""
     spans: list[Block]
     dragged: int
     grip: int
@@ -94,6 +96,16 @@ class _Sort:
     valid: bool = True
     at: QPoint | None = None
     """Last mouse position in the viewport."""
+    firmware_id: str | None = None
+    """The firmware dragged (blocks are the firmware of its group); None: not a firmware."""
+    section: tuple[str | None, str] | None = None
+    """The dragged firmware's list: (project id, group) or (None, STANDALONE)."""
+    target: QTreeWidgetItem | None = None
+    """The row a firmware dragged out of its list is moved to on release."""
+
+
+STANDALONE = "\x00standalone"
+"""_Sort.section of the standalone list (not a group name: those cannot hold a NUL)."""
 
 
 def chip_name(chip: str | None) -> str:
@@ -225,7 +237,11 @@ class FirmwareTree(QTreeWidget):
     or a named group row within its project, reorders them (module reorder):
     projects_reordered / groups_reordered on a drop that changes the order. Not while
     `sortable` is off (a search shows part of the list) nor for the groups of a project in
-    `read_only`; Esc or a drop outside the allowed area puts everything back."""
+    `read_only`; Esc or a drop outside the allowed area puts everything back. In the manual
+    order (`manual`) firmware rows are dragged the same way: within their own list they are
+    reordered (firmware_reordered), over another group, project or the standalone area they
+    are moved there (move_requested); otherwise, and while searching, a firmware drag is a
+    plain drag and drop that can only move."""
 
     move_requested = Signal(str, object, str)
     """firmware id, project id (None = standalone), group ("" = ungrouped)."""
@@ -239,6 +255,8 @@ class FirmwareTree(QTreeWidget):
     """project id, its group names (list[str]) in their new order."""
     sort_finished = Signal()
     """A reorder ended (dropped or cancelled); the rows may be shown again."""
+    firmware_reordered = Signal(list)
+    """firmware ids (list[str]) of one group or the standalone list, in their new order."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -261,6 +279,8 @@ class FirmwareTree(QTreeWidget):
         self._drop_node: Node | None = None
         """What the highlighted drop row stands for, to find its new row after a rebuild."""
         self.sortable = True
+        self.manual = True
+        """The sidebar shows the manual order: firmware rows can be reordered."""
         self.read_only: frozenset[str] = frozenset()
         self.colors = Colors(LIGHT.chrome, LIGHT.raised, LIGHT.line_strong, LIGHT.accent_soft)
         self._sort: _Sort | None = None
@@ -443,7 +463,11 @@ class FirmwareTree(QTreeWidget):
         return self._sort is not None
 
     def _can_sort(self, node: Node) -> bool:
-        if not self.sortable or node.project_id is None:
+        if not self.sortable:
+            return False
+        if node.kind == "firmware":
+            return self.manual and node.firmware_id is not None
+        if node.project_id is None:
             return False
         if node.kind == "project":
             return True
@@ -473,13 +497,50 @@ class FirmwareTree(QTreeWidget):
             rows.append((key, height))
         return rows
 
+    def _firmware_keys(
+        self, firmware_id: str
+    ) -> tuple[list[tuple[str | None, int]], tuple[str | None, str] | None]:
+        """(block key, height) of every row: the firmware id for the firmware rows of the
+        list (group, or the standalone firmware) that `firmware_id` is shown in, None for
+        the rest; and that list (_Sort.section)."""
+        sections: list[tuple[str | None, str] | None] = []
+        found: tuple[str | None, str] | None = None
+        section: tuple[str | None, str] | None = None
+        for index in range(self.topLevelItemCount()):
+            node = self.node(self.topLevelItem(index))
+            kind = node.kind if node is not None else ""
+            if node is not None and kind == "project":
+                section = (node.project_id, "")
+            elif node is not None and kind == "group" and section is not None:
+                section = (section[0], node.device)
+            elif node is not None and kind == "header":
+                section = (None, STANDALONE) if node.drop == "standalone" else None
+            elif kind == "spare":
+                section = None
+            sections.append(section if kind == "firmware" else None)
+            if node is not None and node.firmware_id == firmware_id:
+                found = section
+        rows: list[tuple[str | None, int]] = []
+        for index, where in enumerate(sections):
+            item = self.topLevelItem(index)
+            node = self.node(item)
+            key = node.firmware_id if node is not None and where == found else None
+            rows.append((key, self.indexRowSizeHint(self.indexFromItem(item)) if item else 0))
+        return rows, found
+
     def _begin_sort(self, node: Node, press: QPoint) -> None:
         project_id = node.project_id if node.kind == "group" else None
-        rows = self._keys(project_id)
+        section: tuple[str | None, str] | None = None
+        if node.kind == "firmware" and node.firmware_id is not None:
+            project_id = None
+            rows, section = self._firmware_keys(node.firmware_id)
+            picked = node.firmware_id
+        else:
+            rows = self._keys(project_id)
+            picked = node.device if node.kind == "group" else node.project_id
         spans = reorder.blocks(rows)
-        picked = node.device if node.kind == "group" else node.project_id
         dragged = next((i for i, b in enumerate(spans) if b.key == picked), None)
-        if dragged is None or len(spans) < 2:
+        if dragged is None or (len(spans) < 2 and section is None):
             return
         scroll = self.verticalScrollBar().value()
         allowed = (spans[0].top, spans[-1].top + spans[-1].height)
@@ -515,6 +576,9 @@ class FirmwareTree(QTreeWidget):
         block = spans[dragged]
         grip = press.y() + scroll - block.top
         self._sort = _Sort(project_id, spans, dragged, grip, allowed, overlay, dragged)
+        if section is not None:
+            self._sort.firmware_id = picked
+            self._sort.section = section
         overlay.lift(dragged, block.top)
         self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
         self.grabKeyboard()
@@ -550,9 +614,7 @@ class FirmwareTree(QTreeWidget):
                 widget.resize(width, height)
                 # the children only: the row has no background of its own, and grab() would
                 # fill one in (the window colour) over the selection painted above
-                widget.render(
-                    painter, QPoint(0, y), QRegion(), QWidget.RenderFlag.DrawChildren
-                )
+                widget.render(painter, QPoint(0, y), QRegion(), QWidget.RenderFlag.DrawChildren)
             y += height
         painter.end()
         return picture
@@ -568,6 +630,10 @@ class FirmwareTree(QTreeWidget):
         low, high = sort.allowed
         inside = 0 <= at.x() < self.viewport().width() and 0 <= at.y() < self.viewport().height()
         sort.valid = inside and low <= mouse < high
+        if sort.firmware_id is not None:
+            target = None if sort.valid or not inside else self._move_target(at, sort)
+            sort.target = target
+            self._highlight(target)
         top = mouse - sort.grip
         region_top, region_bottom = sort.overlay.region
         within = min(max(top, region_top - block.height), region_bottom)
@@ -576,8 +642,22 @@ class FirmwareTree(QTreeWidget):
         )
         sort.overlay.lift(sort.dragged, top)
         sort.overlay.place(reorder.slots(sort.spans, sort.dragged, sort.index))
-        cursor = Qt.CursorShape.ClosedHandCursor if sort.valid else Qt.CursorShape.ForbiddenCursor
+        allowed = sort.valid or sort.target is not None
+        cursor = Qt.CursorShape.ClosedHandCursor if allowed else Qt.CursorShape.ForbiddenCursor
         self.viewport().setCursor(cursor)
+
+    def _move_target(self, at: QPoint, sort: _Sort) -> QTreeWidgetItem | None:
+        """The row a firmware dragged out of its list would move to: another group, a
+        project (its ungrouped firmware) or the standalone area; None over its own list."""
+        item = self._target(at)
+        node = self.node(item)
+        if node is None or node.drop is None:
+            return None
+        if node.drop == "standalone":
+            where: tuple[str | None, str] = (None, STANDALONE)
+        else:
+            where = (node.project_id, node.device if node.drop == "group" else "")
+        return None if where == sort.section else item
 
     def _edge_scroll(self) -> None:
         sort = self._sort
@@ -602,10 +682,18 @@ class FirmwareTree(QTreeWidget):
             return
         sort = self._sort
         self._sort_to(event.position().toPoint())
-        if sort.valid and sort.index != sort.dragged:
+        target = self.node(sort.target)
+        if sort.firmware_id is not None and target is not None:
+            self._end_sort(cancelled=False)
+            device = target.device if target.drop == "group" else ""
+            project = target.project_id if target.drop != "standalone" else None
+            self.move_requested.emit(sort.firmware_id, project, device)
+        elif sort.valid and sort.index != sort.dragged:
             keys = reorder.moved([b.key for b in sort.spans], sort.dragged, sort.index)
             self._end_sort(cancelled=False)
-            if sort.project_id is None:
+            if sort.firmware_id is not None:
+                self.firmware_reordered.emit(keys)
+            elif sort.project_id is None:
                 self.projects_reordered.emit(keys)
             else:
                 self.groups_reordered.emit(sort.project_id, keys)
@@ -635,6 +723,7 @@ class FirmwareTree(QTreeWidget):
         if sort is None:
             return
         self._sort = None
+        self._highlight(None)
         self._scroller.stop()
         self.releaseKeyboard()
         self.viewport().unsetCursor()
@@ -648,8 +737,21 @@ class FirmwareTree(QTreeWidget):
         self.sort_finished.emit()
 
 
+SORT_LABELS: dict[SortMode, str] = {
+    SortMode.MANUAL: N_("Manual order"),
+    SortMode.NAME: N_("Name"),
+    SortMode.USED: N_("Recently used"),
+    SortMode.FLASHED: N_("Recently flashed"),
+    SortMode.ADDED: N_("Date added"),
+}
+
+
 class Sidebar(QWidget):
     firmware_selected = Signal(str)
+    firmware_clicked = Signal(str)
+    """The user clicked a firmware row (a selection made by the program is not a click)."""
+    sort_changed = Signal(object)
+    """A SortMode picked from the sort menu."""
     project_selected = Signal(str)
     new_firmware = Signal()
     new_project = Signal()
@@ -663,6 +765,8 @@ class Sidebar(QWidget):
     """See FirmwareTree.projects_reordered."""
     groups_reordered = Signal(str, list)
     """See FirmwareTree.groups_reordered."""
+    firmware_reordered = Signal(list)
+    """See FirmwareTree.firmware_reordered."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -674,6 +778,21 @@ class Sidebar(QWidget):
         self.search.setClearButtonEnabled(True)
         self._search_icon = QAction(self.search)
         self.search.addAction(self._search_icon, QLineEdit.ActionPosition.LeadingPosition)
+        self.sort_action = QAction(self.search)
+        self.search.addAction(self.sort_action, QLineEdit.ActionPosition.TrailingPosition)
+        self.sort_menu = QMenu(self)
+        self._sort_group = QActionGroup(self.sort_menu)
+        self._sort_actions: dict[SortMode, QAction] = {}
+        for mode, text in SORT_LABELS.items():
+            action = self.sort_menu.addAction(tr(text))
+            action.setCheckable(True)
+            action.setActionGroup(self._sort_group)
+            action.triggered.connect(lambda _=False, m=mode: self._pick_sort(m))
+            self._sort_actions[mode] = action
+            if mode is SortMode.MANUAL:
+                self.sort_menu.addSeparator()
+        self.sort_action.triggered.connect(self._open_sort_menu)
+        self._sort = SortMode.MANUAL
         self.new_button = button(tr("New   firmware · project"), "newbtn")
         self.new_menu = QMenu(self)
         self.new_menu.setToolTipsVisible(True)
@@ -708,6 +827,7 @@ class Sidebar(QWidget):
         self.tree.files_dropped.connect(self.files_dropped.emit)
         self.tree.projects_reordered.connect(self.projects_reordered.emit)
         self.tree.groups_reordered.connect(self.groups_reordered.emit)
+        self.tree.firmware_reordered.connect(self.firmware_reordered.emit)
         self.tree.sort_finished.connect(self._sort_finished)
         self._folded: set[str] = set()
         self._data: Tree | None = None
@@ -727,6 +847,7 @@ class Sidebar(QWidget):
         show_tree()."""
         self._palette = p
         self._search_icon.setIcon(icons.icon("search", p.fg_3, 14))
+        self._paint_sort()
         self.new_button.setIcon(icons.icon("plus", p.fg_2, 14, hover_color=p.fg))
         self.tree.colors = Colors(p.chrome, p.raised, p.line_strong, p.accent_soft)
         self._built = None
@@ -743,6 +864,35 @@ class Sidebar(QWidget):
         room = self.new_button.width() - 40  # icon, padding and border
         fits = self.new_button.fontMetrics().horizontalAdvance(full) <= room
         self.new_button.setText(full if fits else short)
+
+    @property
+    def sort(self) -> SortMode:
+        return self._sort
+
+    def set_sort(self, mode: SortMode) -> None:
+        """Show `mode` as the current order (the button turns accent for an automatic one)."""
+        self._sort = mode
+        self.tree.manual = mode is SortMode.MANUAL
+        self._sort_actions[mode].setChecked(True)
+        self._paint_sort()
+
+    def _paint_sort(self) -> None:
+        p = self._palette
+        automatic = self._sort is not SortMode.MANUAL
+        color = p.accent if automatic else p.fg_3
+        self.sort_action.setIcon(icons.icon("arrow-up-down", color, 14, hover_color=p.fg))
+        text = tr("Sort: {0}").format(tr(SORT_LABELS[self._sort]))
+        self.sort_action.setToolTip(text)
+        self.sort_action.setText(text)
+
+    def _open_sort_menu(self) -> None:
+        right = self.search.mapToGlobal(QPoint(self.search.width(), self.search.height() + 4))
+        self.sort_menu.popup(right - QPoint(self.sort_menu.sizeHint().width(), 0))
+
+    def _pick_sort(self, mode: SortMode) -> None:
+        if mode is not self._sort:
+            self.set_sort(mode)
+            self.sort_changed.emit(mode)
 
     def _open_new_menu(self) -> None:
         self.new_menu.popup(self.new_button.mapToGlobal(QPoint(0, self.new_button.height() + 4)))
@@ -937,6 +1087,7 @@ class Sidebar(QWidget):
         if node is None:
             return
         if node.kind == "firmware" and node.firmware_id is not None:
+            self.firmware_clicked.emit(node.firmware_id)
             self.firmware_selected.emit(node.firmware_id)
         elif node.kind == "group" and node.project_id is not None:
             self._toggle(f"g:{node.project_id}:{node.device}")

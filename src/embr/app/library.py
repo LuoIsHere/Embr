@@ -12,7 +12,7 @@ import dataclasses
 import functools
 import hashlib
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -33,6 +33,17 @@ from embr.app.context import AppContext
 from embr.app.flashplan import PlanError
 from embr.app.pio import FRAMEWORK_PKG_KEY as FRAMEWORK_PKG_KEY
 from embr.app.pio import PIO_SECTION as PIO_SECTION
+from embr.app.sorting import (
+    FIRMWARE_ORDER_KEY,
+    SORT_KEY,
+    SortMode,
+    SortTimes,
+    arrange,
+    load_times,
+    name_key,
+    parse_ids,
+    parse_mode,
+)
 from embr.app.tracking import Tracker
 from embr.app.versions import BuildVersions
 from embr.core import chipinfo
@@ -85,7 +96,7 @@ from embr.core.firmware.model import (
     Firmware,
     Source,
 )
-from embr.core.firmware.store import default_name_from_files
+from embr.core.firmware.store import default_name_from_files, now
 from embr.core.firmware.tracking import EntryMark, ResolveState
 from embr.core.flasher.checks import ChipState, revision_incompatibility
 from embr.core.flasher.plan import PlanEntry
@@ -160,6 +171,7 @@ class FirmwareRow:
     project_id: str | None
     device: str
     notes: str
+    created_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -207,6 +219,7 @@ class ProjectRow:
     """All firmware of the project, whatever the search."""
     read_only: bool = False
     """Written by a newer Embr: its groups cannot be reordered (its file is not written)."""
+    created_at: str = ""
 
 
 UI_SECTION = "ui"
@@ -259,12 +272,15 @@ class Library:
 
     # ---- sidebar ----------------------------------------------------------------------
 
-    def tree(self, query: str = "") -> Tree:
-        """Projects in the sidebar order (project_order(), then the others by name) with
-        their groups (in project order) and firmware (by name), then standalone
-        firmware. `query` (case-insensitive substring): a project whose name matches keeps
-        all its firmware; otherwise only firmware whose name or one of whose tags matches
-        are kept, and projects
+    def tree(
+        self, query: str = "", sort: SortMode = SortMode.MANUAL, times: SortTimes | None = None
+    ) -> Tree:
+        """Projects with their groups and firmware, then standalone firmware, in the order
+        `sort` gives (see app.sorting; the manual order by default: project_order(), the
+        groups' order in their project, firmware_order(), the rest by name). `times` are
+        the times the USED and FLASHED orders sort by; None: no firmware has one. `query`
+        (case-insensitive substring): a project whose name matches keeps all its firmware;
+        otherwise only firmware whose name or one of whose tags matches are kept, and projects
         left with none are dropped. Flags come from the tracker's cached status of each
         firmware (NEEDS_CONFIRMATION -> "!", MISSING -> MISSING, INCOMPLETE and
         TARGET_SWITCHED -> BLOCKED; never a file access), or a cheap existence check when it
@@ -272,24 +288,63 @@ class Library:
         q = query.strip().casefold()
         everything = self._ctx.firmware.all()
         rows = {f.id: self._row(f) for f in everything}
+        snapshot = times or SortTimes()
+        manual = sort is SortMode.MANUAL
 
         def matches(f: Firmware) -> bool:
             return not q or any(q in text.casefold() for text in (f.name, *f.tags))
 
-        projects: list[ProjectRow] = []
+        def stamp(f: Firmware) -> str:
+            return f.created_at if sort is SortMode.ADDED else snapshot.get(sort, f.id)
+
+        def newest(members: Iterable[Firmware], own: str = "") -> str:
+            return max((own, *(stamp(f) for f in members)))
+
+        timed = sort in (SortMode.USED, SortMode.FLASHED, SortMode.ADDED)
+        firmware_order = self.firmware_order() if manual else None
+
+        def arrange_firmware(members: Iterable[Firmware]) -> list[Firmware]:
+            return arrange(
+                members,
+                lambda f: f.name,
+                manual=firmware_order,
+                ident=lambda f: f.id,
+                time=stamp if timed else None,
+            )
+
         readable = self._ctx.projects.all()
-        rank = {project_id: i for i, project_id in enumerate(self.project_order())}
-        for project in sorted(readable, key=lambda p: rank.get(p.id, len(rank))):
-            members = sorted((f for f in everything if f.project_id == project.id), key=_by_name)
+        by_project: dict[str, list[Firmware]] = {p.id: [] for p in readable}
+        for f in everything:
+            if f.project_id in by_project:
+                by_project[f.project_id].append(f)
+
+        def project_time(p: Project) -> str:
+            own = p.created_at if sort is SortMode.ADDED else ""
+            return newest(by_project[p.id], own)
+
+        projects: list[ProjectRow] = []
+        for project in arrange(
+            readable,
+            lambda p: p.name,
+            manual=self.project_order() if manual else None,
+            ident=lambda p: p.id,
+            time=project_time if timed else None,
+        ):
+            members = arrange_firmware(by_project[project.id])
             if not q or q in project.name.casefold():
                 shown = members
             else:
                 shown = [f for f in members if matches(f)]
                 if not shown:
                     continue
+            names = (
+                list(project.devices)
+                if manual
+                else self._arrange_groups(project.devices, members, newest if timed else None)
+            )
             groups = [
                 GroupRow(name, tuple(rows[f.id] for f in shown if f.device == name))
-                for name in project.devices
+                for name in names
             ]
             ungrouped = tuple(rows[f.id] for f in shown if f.device not in project.devices)
             if ungrouped:
@@ -302,16 +357,30 @@ class Library:
                     tuple(groups),
                     len(members),
                     project.read_only,
+                    project.created_at,
                 )
             )
         # firmware whose project cannot be read (or is gone) stay usable: shown standalone
-        known = {p.id for p in readable}
         standalone = tuple(
             rows[f.id]
-            for f in sorted(everything, key=_by_name)
-            if (f.project_id is None or f.project_id not in known) and matches(f)
+            for f in arrange_firmware(f for f in everything if f.project_id not in by_project)
+            if matches(f)
         )
         return Tree(tuple(projects), standalone)
+
+    @staticmethod
+    def _arrange_groups(
+        names: Sequence[str],
+        members: Sequence[Firmware],
+        newest: Callable[[Iterable[Firmware]], str] | None,
+    ) -> list[str]:
+        """Group names by name, or by the newest time of their firmware when `newest`."""
+        in_group = {name: [f for f in members if f.device == name] for name in names}
+        return arrange(
+            names,
+            lambda name: name,
+            time=(lambda name: newest(in_group[name])) if newest is not None else None,
+        )
 
     def damaged(self) -> list[DamagedDocument]:
         """Project and firmware files the last tree() could not read."""
@@ -406,9 +475,42 @@ class Library:
         """Project ids in the order the sidebar was dragged into; [] before the first drag.
         Unknown ids (deleted projects, a hand-edited value) are kept and skipped by tree();
         repeated ids count once."""
-        text = self._ctx.settings.get(UI_SECTION, PROJECT_ORDER_KEY) or ""
-        ids = [part.strip() for part in text.split(",") if part.strip()]
-        return list(dict.fromkeys(ids))
+        return parse_ids(self._ctx.settings.get(UI_SECTION, PROJECT_ORDER_KEY))
+
+    def firmware_order(self) -> list[str]:
+        """Firmware ids in the order the sidebar was dragged into, all groups in one list
+        (each group takes its members from it); [] before the first drag. Unknown ids are
+        kept and skipped, as in project_order()."""
+        return parse_ids(self._ctx.settings.get(UI_SECTION, FIRMWARE_ORDER_KEY))
+
+    def set_firmware_order(self, firmware_ids: Sequence[str]) -> None:
+        """Save the manual order of firmware; ones not listed come after them, by name."""
+        self._ctx.settings.set(UI_SECTION, FIRMWARE_ORDER_KEY, ",".join(firmware_ids))
+        self._ctx.settings.save()
+
+    def place_firmware(self, firmware_ids: Sequence[str]) -> None:
+        """The manual order of one list (a group, or the standalone firmware) as given: the
+        ids are taken out of firmware_order() and put back at its end in this order, which
+        orders them among themselves and leaves every other list as it was."""
+        given = set(firmware_ids)
+        kept = [i for i in self.firmware_order() if i not in given]
+        self.set_firmware_order([*kept, *firmware_ids])
+
+    def sort_mode(self) -> SortMode:
+        return parse_mode(self._ctx.settings.get(UI_SECTION, SORT_KEY))
+
+    def set_sort_mode(self, mode: SortMode) -> None:
+        self._ctx.settings.set(UI_SECTION, SORT_KEY, mode.value)
+        self._ctx.settings.save()
+
+    def sort_times(self) -> SortTimes:
+        """The time sort keys as the records database has them now (a snapshot to keep)."""
+        return load_times(self._ctx.history)
+
+    def record_selection(self, firmware_id: str) -> None:
+        """The user clicked the firmware in the sidebar (a USED sort key); given up quietly
+        when the database stays busy."""
+        self._ctx.history.record_selection(firmware_id, now())
 
     def set_project_order(self, project_ids: Sequence[str]) -> None:
         """Save the sidebar order of the projects; ones not listed (new projects) come
@@ -489,6 +591,7 @@ class Library:
         archive files and the flash records are kept."""
         self._ctx.firmware.delete(firmware_id)
         self._versions.forget_firmware(firmware_id)
+        self._ctx.history.forget_selection(firmware_id)
         self._tracker.invalidate(firmware_id)
 
     def preview_idf(self, build_dir: Path) -> IdfBuild:
@@ -1144,6 +1247,7 @@ class Library:
             project_id=firmware.project_id,
             device=firmware.device,
             notes=firmware.notes,
+            created_at=firmware.created_at,
         )
 
     def _cached_flag(self, firmware: Firmware) -> FirmwareFlag:
@@ -1244,5 +1348,5 @@ def _is_untitled(name: str) -> bool:
     return name == UNTITLED or re.fullmatch(rf"{UNTITLED} \(\d+\)", name) is not None
 
 
-def _by_name(firmware: Firmware) -> str:
-    return firmware.name.casefold()
+def _by_name(firmware: Firmware) -> tuple[tuple[int, int, str], ...]:
+    return name_key(firmware.name)
