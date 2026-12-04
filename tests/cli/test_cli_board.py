@@ -32,6 +32,7 @@ from embr.core.history import FlashRecord, Operation, RecordResult
 from embr.core.serial import ConnectionType, PortInfo
 from embr.core.storage.lock import FileLock, is_locked
 from embr.core.storage.paths import AppPaths, port_lock_path
+from embr.core.vcs import GitState
 from embr.core.versions import Origin
 
 BRIDGE = PortInfo(
@@ -182,6 +183,29 @@ def test_flash_a_version_and_erase_all(
     assert ran.json["data"]["version"] == 1 and ran.json["data"]["erase_all"]
     (task,) = worker.tasks
     assert isinstance(task, FlashPlan) and task.erase_all
+    (record,) = _records(root)
+    assert record.version_id == version.id
+
+
+def test_flash_a_version_by_commit(
+    run: Callable[..., Ran],
+    root: AppPaths,
+    worker: Worker,
+    hello: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commit = "c0ffee" + "0" * 34
+    state = GitState(commit=commit, describe="v2.0", dirty=False)
+
+    def read_state(*_args: object, **_kwargs: object) -> GitState:
+        return state
+
+    monkeypatch.setattr(app_versions.vcs, "read_state", read_state)
+    with gui_data(root) as gui:
+        version = gui.library.versions.backup(hello, origin=Origin.MANUAL)
+    ran = run("flash", hello, "--port", "COM7", "--commit", "C0FFEE", "--json")
+    assert ran.code == 0, ran.err
+    assert (ran.json["data"]["version"], ran.json["data"]["git_commit"]) == (1, commit)
     (record,) = _records(root)
     assert record.version_id == version.id
 

@@ -4,6 +4,7 @@ core.storage.names), or --build-dir, the build folder a tracking firmware follow
 
 import argparse
 import copy
+import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -30,6 +31,11 @@ BUILD_DIR_HELP = (
     "the build folder the firmware follows: an ESP-IDF build folder, or "
     "<project>/.pio/build/<env> for PlatformIO"
 )
+VERSION_HELP = "a stored build version (#N)"
+COMMIT_HELP = "the stored build version made from this git commit (4 to 64 hex digits)"
+COMMIT = re.compile(r"[0-9a-fA-F]{4,64}")
+"""A commit hash or an abbreviation of it: 4 hex digits is the shortest git abbreviates to,
+64 the length of a SHA-256 commit."""
 
 
 def add_target(parser: argparse.ArgumentParser) -> None:
@@ -103,11 +109,25 @@ def _by_build_dir(library: Library, folder: Path) -> Firmware:
     return found
 
 
+def commit_arg(text: str) -> str:
+    """A --commit value (argparse type), in lowercase as git_commit is stored."""
+    if not COMMIT.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"not a commit hash of 4 to 64 hex digits: {text}")
+    return text.lower()
+
+
+def add_version_choice(parser: argparse.ArgumentParser) -> None:
+    """--version N or --commit HASH: a stored version instead of the current build."""
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--version", type=int, metavar="N", help=VERSION_HELP)
+    which.add_argument("--commit", type=commit_arg, metavar="HASH", help=COMMIT_HELP)
+
+
 def add_flash_options(parser: argparse.ArgumentParser) -> None:
     """What to write and where: shared by `command` and `flash`."""
     add_target(parser)
     parser.add_argument("--port", required=True, metavar="PORT", help="serial port, e.g. COM7")
-    parser.add_argument("--version", type=int, metavar="N", help="a stored build version (#N)")
+    add_version_choice(parser)
     parser.add_argument(
         "--erase-all",
         action="store_true",
@@ -136,20 +156,82 @@ def flash_target(
 def chosen_build(
     options: argparse.Namespace, data: Data
 ) -> tuple[Firmware, Version | None, TrackStatus | None]:
-    """A copy of what the options name: a stored version (--version N; no build check), or
-    the current build, checked as the GUI checks it right before a flash (CliError
-    needs_confirmation or not_flashable, exit code 3, when it cannot be flashed)."""
+    """A copy of what the options name: a stored version (--version N or --commit HASH; no
+    build check), or the current build, checked as the GUI checks it right before a flash
+    (CliError needs_confirmation or not_flashable, exit code 3, when it cannot be
+    flashed)."""
     source = target(options, data)
-    version: Version | None = None
+    version = stored_version(data, source, options.version, options.commit)
     status: TrackStatus | None = None
-    if options.version is not None:
-        version = numbered_version(data, source, options.version)
+    if version is not None:
         firmware = data.versions.as_firmware(version)
     else:
         status = settled(data, source.id)
         refuse_unflashable(status)
         firmware = copy.deepcopy(status.firmware)
     return firmware, version, status
+
+
+def stored_version(
+    data: Data, firmware: Firmware, seq: int | None, commit: str | None
+) -> Version | None:
+    """Version #seq, or the one made from `commit` (commit_version()); None when neither is
+    given."""
+    if seq is not None:
+        return numbered_version(data, firmware, seq)
+    if commit is not None:
+        return commit_version(data, firmware, commit)
+    return None
+
+
+def version_brief(version: Version) -> dict[str, Any]:
+    """How a version is named in candidate lists."""
+    return {
+        "seq": version.seq,
+        "name": version.name,
+        "git_commit": version.git_commit,
+        "git_describe": version.git_describe,
+        "git_dirty": version.git_dirty,
+        "created_at": version.created_at,
+        "note": version.note,
+    }
+
+
+COMMIT_CANDIDATES = 10
+"""How many versions a commit that matches none lists (the newest ones that have a
+commit), so a mistyped hash can be compared with the stored ones."""
+
+
+def made_from(version: Version, commit: str) -> bool:
+    """The version's git commit starts with `commit` (lowercase hex). A version made outside
+    a git repository has no commit and is made from none."""
+    return bool(version.git_commit) and version.git_commit.lower().startswith(commit)
+
+
+def commit_version(data: Data, firmware: Firmware, commit: str) -> Version:
+    """The one version made from `commit` (a hash or its start, lowercase). Several versions
+    can share a commit (builds of uncommitted changes, changed settings): then CliError
+    ambiguous (exit code 2) with all of them as candidates, as none is picked for the user;
+    CliError not_found (exit code 2) when none matches."""
+    every = data.context.versions.for_firmware(firmware.id)  # newest first
+    matches = [v for v in every if made_from(v, commit)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise CliError(
+            "ambiguous",
+            f"{len(matches)} versions of {firmware.name} were made from commit {commit}; "
+            "use --version N with one of their numbers.",
+            status="usage",
+            candidates=[version_brief(v) for v in matches],
+        )
+    stored = [v for v in every if v.git_commit]
+    raise CliError(
+        "not_found",
+        f"{firmware.name} has no version made from commit {commit}.",
+        status="usage",
+        candidates=[version_brief(v) for v in stored[:COMMIT_CANDIDATES]],
+    )
 
 
 def numbered_version(data: Data, firmware: Firmware, seq: int) -> Version:

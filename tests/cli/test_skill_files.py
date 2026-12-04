@@ -19,8 +19,9 @@ ABSOLUTE = re.compile(r"\b[A-Za-z]:[\\/]|/Users/|/home/")
 SPAN = re.compile(r"`([^`\n]+)`")
 EXECUTABLE = re.compile(r'^"[^"]*"\s+')
 """A quoted command line in front of a command: "{{EMBR_CLI}}" or "<Embr folder>/embr-cli.exe"."""
-SAMPLES = {"N": "1"}
-"""Sample values for placeholders the parser checks (--version N takes a number)."""
+SAMPLES = {"N": "1", "HASH": "abc1234"}
+"""Sample values for placeholders the parser checks (--version N takes a number, --commit
+HASH a hex commit hash)."""
 
 
 def text(name: str) -> str:

@@ -11,14 +11,20 @@ from embr.app.flashplan import PlanError
 from embr.app.merging import MergeOptions, Merger
 from embr.cli import session
 from embr.cli.output import AddCommand, CliError, Output, posix
-from embr.cli.select import add_target, address_arg, chosen_build, output_file
+from embr.cli.select import (
+    add_target,
+    add_version_choice,
+    address_arg,
+    chosen_build,
+    output_file,
+)
 from embr.core.flasher.merge import MergeError
 
 
 def add(command: AddCommand) -> None:
     merge = command("merge", "merge a firmware into one image file (not added to the library)")
     add_target(merge)
-    merge.add_argument("--version", type=int, metavar="N", help="a stored build version (#N)")
+    add_version_choice(merge)
     merge.add_argument("-o", "--output", required=True, metavar="FILE", help="the image file")
     merge.add_argument(
         "--offset",
@@ -57,6 +63,7 @@ def run_merge(options: argparse.Namespace, out: Output) -> int:
             "size": len(image),
             "sha256": hashlib.sha256(image).hexdigest(),
             "version": version.seq if version is not None else None,
+            "git_commit": version.git_commit if version is not None else None,
             "chip": chip,
             "offset": options.offset,
             "padded": bool(options.pad),

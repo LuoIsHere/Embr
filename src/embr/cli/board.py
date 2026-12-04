@@ -269,6 +269,7 @@ def run_flash(options: argparse.Namespace, out: Output) -> int:
             "firmware_id": firmware.id,
             "firmware": name,
             "version": version.seq if version is not None else None,
+            "git_commit": version.git_commit if version is not None else None,
             "port": port.device,
             "chip": stored.chip_detected,
             "revision": stored.chip_revision,

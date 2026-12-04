@@ -29,7 +29,7 @@ Embr is portable: each copy of the folder has its own data. This skill belongs t
 4. Report what `data` says: what was written, to which board, and the record ID. Entries marked `skipped` were already on the board with the same content and were not written again; say so.
 5. To keep this build, `snapshot FW --json` (see Backups).
 
-"The build" means the current build. Flash a stored version (`versions FW --json`, then `flash FW --version N`) only when the user asks for an earlier build.
+"The build" means the current build. Flash a stored version (`versions FW --json`, then `flash FW --version N`) only when the user asks for an earlier build. When the user names a git commit, use `flash FW --commit HASH`: it picks the version made from that commit. Several versions can come from one commit; on `ambiguous`, show the user `error.candidates` (number, `git_dirty`, time, note) and let them choose, then use `--version N`.
 
 ## Exit codes and errors
 
@@ -82,7 +82,7 @@ Projects hold groups; groups hold firmware; a firmware keeps numbered build vers
 - Projects: `project new NAME --json`, `project rename P NEW --json`, `project notes P TEXT --json`, `project delete P --dry-run --json`.
 - Groups: `group add P NAME --json`, `group rename P OLD NEW --json`, `group remove P NAME --dry-run --json` (its firmware stay in the project, ungrouped).
 - Firmware: `firmware rename FW NEW --json`, `firmware notes FW TEXT --json`, `firmware tags FW --set A,B --json`, `firmware move FW --project P --group G --json` (or `--standalone`), `firmware delete FW --dry-run --json`.
-- Build versions: `build-version rename FW N NAME`, `build-version note FW N TEXT`, `build-version pin FW N` (`--off` to unpin; the automatic clean-up keeps pinned versions), `build-version delete FW N --dry-run`. Add `--json` as everywhere.
+- Build versions: `build-version rename FW N NAME`, `build-version note FW N TEXT`, `build-version pin FW N` (`--off` to unpin; the automatic clean-up keeps pinned versions), `build-version delete FW N --dry-run`. Each takes `--commit HASH` in place of N. Add `--json` as everywhere.
 - Entries: `entry list FW --json` gives each entry's ID. `entry address FW ENTRY ADDR --json` (`auto` restores the detected address), `entry enable FW ENTRY --json`, `entry disable FW ENTRY --json`, `entry note FW ENTRY TEXT --json`. ENTRY is the ID or the file name. Entries cannot be added or removed here.
 
 A name that is taken gets a suffix: read the name actually given from the output. An empty TEXT clears a note. Deleting a project that has firmware also needs `--with-firmware`, which deletes those firmware and their versions; use it only when the user agreed to that.

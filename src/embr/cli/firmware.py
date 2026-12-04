@@ -20,8 +20,11 @@ from embr.cli.output import (
 )
 from embr.cli.query import version_json
 from embr.cli.select import (
+    COMMIT_HELP,
     FW_HELP,
     brief,
+    commit_arg,
+    commit_version,
     existing_project,
     firmware_path,
     numbered_version,
@@ -72,13 +75,21 @@ def add(command: AddCommand) -> None:
     delete.set_defaults(run=run_delete)
 
     version = actions(
-        command("build-version", "rename, annotate, pin or delete a stored build version")
+        command("build-version", "rename, annotate, pin or delete a stored build version"),
+        intermixed=True,  # N is optional: --commit HASH names the version instead
     )
 
     def with_version(name: str, summary: str) -> argparse.ArgumentParser:
         parser = version(name, summary)
         parser.add_argument("firmware", metavar="FW", help=FW_HELP)
-        parser.add_argument("seq", type=int, metavar="N", help="the version number (#N)")
+        parser.add_argument(
+            "seq",
+            type=int,
+            nargs="?",
+            metavar="N",
+            help="the version number (#N); leave it out for --commit",
+        )
+        parser.add_argument("--commit", type=commit_arg, metavar="HASH", help=COMMIT_HELP)
         parser.set_defaults(build_dir=None)
         return parser
 
@@ -200,7 +211,12 @@ def run_delete(options: argparse.Namespace, out: Output) -> int:
 
 
 def _version(options: argparse.Namespace, data: Data) -> tuple[Firmware, Version]:
+    """The version N or --commit HASH names; CliError usage unless exactly one is given."""
+    if (options.seq is None) == (options.commit is None):
+        raise CliError("usage", "Name one version: N or --commit HASH.", status="usage")
     firmware = target(options, data)
+    if options.commit is not None:
+        return firmware, commit_version(data, firmware, options.commit)
     return firmware, numbered_version(data, firmware, options.seq)
 
 

@@ -16,8 +16,10 @@ from embr.cli.select import (
     add_flash_options,
     add_target,
     brief,
+    commit_arg,
     firmware_path,
     flash_target,
+    made_from,
     port_of,
     settled,
     target,
@@ -51,6 +53,12 @@ def add(command: AddCommand) -> None:
     check.set_defaults(run=run_check)
     versions = command("versions", "the stored build versions of a firmware")
     add_target(versions)
+    versions.add_argument(
+        "--commit",
+        type=commit_arg,
+        metavar="HASH",
+        help="only the versions made from this git commit (4 to 64 hex digits)",
+    )
     versions.set_defaults(run=run_versions)
     preview = command("command", "the equivalent esptool command of a flash; nothing is run")
     add_flash_options(preview)
@@ -317,6 +325,22 @@ def version_json(
     }
 
 
+SHORT_COMMIT = 7
+"""Hex digits of a commit the versions table shows, as git abbreviates by default."""
+
+
+def git_text(version: Version) -> str | None:
+    """The Git column: the describe text, followed by the short commit when the describe
+    text does not show it (a build exactly on a tag is described by the tag alone)."""
+    describe, commit = version.git_describe, version.git_commit
+    if not commit:
+        return describe
+    short = commit[:SHORT_COMMIT]
+    if not describe:
+        return short
+    return describe if short in describe else f"{describe} ({short})"
+
+
 def run_versions(options: argparse.Namespace, out: Output) -> int:
     with session.data() as data:
         firmware = target(options, data)
@@ -324,21 +348,23 @@ def run_versions(options: argparse.Namespace, out: Output) -> int:
         versions = store.for_firmware(firmware.id)  # newest first
         flashes: Mapping[str, list[tuple[str, str]]] = store.flash_counts(firmware.id)
         older = [*versions[1:], None][: len(versions)]  # the one each was made after
+        pairs = list(zip(versions, older, strict=True))
+        commit: str | None = options.commit
+        if commit is not None:
+            pairs = [(v, o) for v, o in pairs if made_from(v, commit)]
         result = {
             **brief(data.library, firmware),
-            "versions": [
-                version_json(v, o, flashes.get(v.id, []))
-                for v, o in zip(versions, older, strict=True)
-            ],
+            "versions": [version_json(v, o, flashes.get(v.id, [])) for v, o in pairs],
         }
-        if not versions:
-            return out.result(result, "No versions yet.")
+        if not pairs:
+            empty = "No versions yet." if commit is None else f"No version made from {commit}."
+            return out.result(result, empty)
         rows = [
             (
                 f"{v.seq}",
                 v.name,
                 minute(v.created_at),
-                v.git_describe,
+                git_text(v),
                 v.shown_app_version,
                 framework_text(v),
                 ORIGIN_TEXT[v.origin],
@@ -346,7 +372,7 @@ def run_versions(options: argparse.Namespace, out: Output) -> int:
                 str(len(flashes[v.id])) if v.id in flashes else None,
                 "yes" if v.pinned else None,
             )
-            for v, o in zip(versions, older, strict=True)
+            for v, o in pairs
         ]
         headers = (
             "#",

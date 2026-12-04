@@ -57,6 +57,7 @@ def test_merges_the_current_build(run: Callable[..., Ran], root: AppPaths, setup
         "size": len(written),
         "sha256": hashlib.sha256(written).hexdigest(),
         "version": None,
+        "git_commit": None,
         "chip": "esp32s3",
         "offset": 0,
         "padded": False,

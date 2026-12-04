@@ -37,10 +37,35 @@ def posix(path: str | PurePath) -> str:
     return Path(path).as_posix() if str(path) else ""
 
 
-def actions(parser: argparse.ArgumentParser) -> AddCommand:
+def _intermixed(base: type[argparse.ArgumentParser]) -> type[argparse.ArgumentParser]:
+    """`base` parsing its arguments as parse_intermixed_args() does: options first, then the
+    positionals in order. Needed when a positional is optional (nargs="?") and others
+    follow it: the plain parser gives the optional one nothing as soon as an option comes
+    between positionals (`build-version note FW 1 --json TEXT` would leave TEXT over)."""
+
+    class Intermixed(base):
+        _parsing = False
+
+        def parse_known_args(self, *args: Any, **kwargs: Any) -> Any:
+            if self._parsing:  # parse_known_intermixed_args() may come back here
+                return super().parse_known_args(*args, **kwargs)
+            self._parsing = True
+            try:
+                return self.parse_known_intermixed_args(*args, **kwargs)
+            finally:
+                self._parsing = False
+
+    return Intermixed
+
+
+def actions(parser: argparse.ArgumentParser, *, intermixed: bool = False) -> AddCommand:
     """Second-level commands of `parser` (project rename, firmware move, ...): returns the
-    AddCommand that adds one. Each takes --json, as every command does."""
-    sub = parser.add_subparsers(dest="action", metavar="ACTION", parser_class=type(parser))
+    AddCommand that adds one. Each takes --json, as every command does. `intermixed`: they
+    parse as _intermixed() describes."""
+    base = type(parser)
+    sub = parser.add_subparsers(
+        dest="action", metavar="ACTION", parser_class=_intermixed(base) if intermixed else base
+    )
     sub.required = True
     common = type(parser)(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
