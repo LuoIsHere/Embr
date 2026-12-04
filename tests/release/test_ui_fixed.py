@@ -65,7 +65,7 @@ def test_new_fixed_firmware_and_add_files(
     assert [e.mcu for e in rows if not e.mcu_choosable] == ["ESP32-S3", "ESP32-S3"]
     table_row = ui.entry(window, TABLE)
     assert table_row.mcu_choosable and table_row.mcu == tr("auto (ESP32-S3)")
-    assert ui.entry(window, APP).requires.startswith(tr("chip v0.0").split(" ")[0])
+    assert ui.entry(window, APP).requires == f"v0.0 {chr(0x2013)} v0.99"
     assert str(folder / APP) in ui.entry(window, APP).tooltip
     tags = ui.header_tags(window)
     assert "ESP32-S3" in tags and tr("fixed") in tags, tags

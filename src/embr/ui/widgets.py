@@ -8,6 +8,9 @@ from PySide6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
     QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
     QPoint,
     QRect,
     QRectF,
@@ -20,6 +23,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QEnterEvent,
+    QHelpEvent,
     QIcon,
     QMouseEvent,
     QPainter,
@@ -45,8 +49,10 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QStyle,
+    QStyledItemDelegate,
     QStyleOptionButton,
     QStyleOptionComboBox,
+    QStyleOptionViewItem,
     QStylePainter,
     QTableWidget,
     QToolTip,
@@ -122,6 +128,7 @@ def plain_table(table: QTableWidget, row_px: int) -> None:
     table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     table.verticalHeader().setDefaultSectionSize(row_px)
+    table.setItemDelegate(CellDelegate(table))
     table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     header = table.horizontalHeader()
@@ -190,6 +197,66 @@ class ElidedLabel(QLabel):
     def _elide(self) -> None:
         width = max(self.width(), 1)
         self.setText(self.fontMetrics().elidedText(self._full, self._mode, width))
+
+
+class CellDelegate(QStyledItemDelegate):
+    """The item cells of the workspace tables: a cell whose text is cut off shows it whole as
+    its tooltip, unless the item has a tooltip of its own."""
+
+    def helpEvent(
+        self,
+        event: QHelpEvent,
+        view: QAbstractItemView,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
+        if event.type() != QEvent.Type.ToolTip or index.data(Qt.ItemDataRole.ToolTipRole):
+            return super().helpEvent(event, view, option, index)
+        text = index.data(Qt.ItemDataRole.DisplayRole)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = view.style()
+        area = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, view)
+        # the style's own text margin, as when it draws the text
+        margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, view) + 1
+        metrics = opt.fontMetrics  # pyright: ignore[reportAttributeAccessIssue]
+        if isinstance(text, str) and metrics.horizontalAdvance(text) > area.width() - 2 * margin:
+            QToolTip.showText(event.globalPos(), plain_tooltip(text), view)
+        else:
+            QToolTip.hideText()
+        return True
+
+
+class _CutTips(QObject):
+    """See tip_when_cut()."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() != QEvent.Type.ToolTip or not isinstance(watched, QLineEdit):
+            return False
+        text = watched.text()
+        room = watched.contentsRect().width() - 2 * FIELD_TEXT_MARGIN
+        if not text or watched.fontMetrics().horizontalAdvance(text) <= room:
+            return False  # the field's own tooltip, if any
+        own = watched.toolTip()
+        shown = "\n\n".join(part for part in (text, own) if part)
+        if isinstance(event, QHelpEvent):
+            QToolTip.showText(event.globalPos(), plain_tooltip(shown), watched)
+        return True
+
+
+FIELD_TEXT_MARGIN = 4
+"""What a line edit leaves on either side of its text (QLineEdit's own margin and the frame
+of a cell field)."""
+_cut_tips: _CutTips | None = None
+
+
+def tip_when_cut(edit: QLineEdit) -> None:
+    """While `edit`'s text does not fit in it, its tooltip shows the whole text, followed by
+    the field's own tooltip."""
+    global _cut_tips
+    if _cut_tips is None:
+        _cut_tips = _CutTips()
+    edit.installEventFilter(_cut_tips)
 
 
 def plain_tooltip(text: str) -> str:

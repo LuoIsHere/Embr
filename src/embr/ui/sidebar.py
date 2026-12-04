@@ -1183,15 +1183,16 @@ class Sidebar(QWidget):
             state = ("circle-x", p.bad, tr("file missing"))
         elif fw.flag == FirmwareFlag.BLOCKED:
             state = ("circle-x", p.bad, tr("build incomplete"))
+        if fw.mcus:
+            row.add_optional(label(chips_text(fw.mcus), tone="3"), 1)  # hidden before the tag
+        if fw.id == self._busy_id:
+            row.meta.addWidget(Flashing(tr("flashing"), p.accent))
+        # the state icon last, at the row's right end: in one column whatever else is shown
         if state is not None:
             mark = IconLabel(14)
             mark.set_icon(icons.icon(state[0], state[1], 14))
             mark.setAccessibleName(state[2])
             row.meta.addWidget(mark)
-        if fw.id == self._busy_id:
-            row.meta.addWidget(Flashing(tr("flashing"), p.accent))
-        if fw.mcus:
-            row.add_optional(label(chips_text(fw.mcus), tone="3"), 1)  # hidden before the tag
         tip = f"{fw.name}\n{origin_text}" if origin_text else fw.name
         if reason is not None:
             tip = tr("{0}\nNot for the identified board: {1}").format(tip, tr(reason))

@@ -47,7 +47,7 @@ from embr.ui.column_fit import ColumnFit
 from embr.ui.dialogs.archive import ORIGIN_LABELS
 from embr.ui.dialogs.device import size_text
 from embr.ui.owner import Owner
-from embr.ui.widgets import button, danger_action, label, plain_table, small
+from embr.ui.widgets import button, danger_action, label, plain_table, small, tip_when_cut
 from embr.ui.workspace.entries import NOTE_MIN_WIDTH, ROW_PX
 
 COLUMN_WIDTHS = "version_column_widths"
@@ -270,6 +270,7 @@ class VersionsTab(QWidget):
         seq.setData(Qt.ItemDataRole.UserRole, version.id)
         name = QLineEdit(version.name)
         name.setCursorPosition(0)  # a name wider than its column shows its start
+        tip_when_cut(name)
         name.setProperty("kind", "cell")
         name.setReadOnly(locked)
         tips = [tr(NAME_HINT)]
@@ -318,6 +319,7 @@ class VersionsTab(QWidget):
             self.table.setItem(row, column, item)
         note = QLineEdit(version.note)
         note.setCursorPosition(0)  # like the name: a long note shows its start
+        tip_when_cut(note)
         note.setProperty("kind", "cell")
         note.setPlaceholderText(tr("add note"))
         note.setReadOnly(locked)

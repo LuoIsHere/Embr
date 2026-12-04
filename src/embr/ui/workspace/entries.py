@@ -55,6 +55,7 @@ from embr.ui.widgets import (
     plain_table,
     small,
     tag,
+    tip_when_cut,
 )
 from embr.ui.workspace.header import crumb
 
@@ -105,16 +106,18 @@ COLUMN_WIDTHS = "entry_columns"
 MCU_WIDEST = f"ESP32-P4 v0{chr(0x2013)}v1"
 """Entry table: the longest MCU label; the MCU column is sized to show its choice
 "auto (<label>)" whole, in the current language."""
-_GIVE_WAY = ((3, 90), (5, 0), (4, 70), (6, 80), (2, 110))
+_GIVE_WAY = ((3, 90), (5, 0), (4, 70), (2, 110))
 """(column, width) in the order the entry table's columns give way when the window is too
 narrow (ColumnFit; 0: down to the column's title). The MCU column first gives up the room it
 keeps for a wider choice, and keeps what its choosers show (_steps()). The address column
-does not give way: its field keeps its width, so the addresses line up."""
+does not give way: its field keeps its width, so the addresses line up. Neither does Image
+requires: a revision range is short, and cut off it says nothing."""
 ADDRESS_KEPT = 84
 """Entry table: the narrowest the user can drag the address column to (plus its status tags,
 which are never cut)."""
 
 
+REQUIRES_TIP = N_("Chip revisions the image runs on")
 BACK_UP = N_("Back up this build…")
 BACKING_UP = N_("Backing up…")
 AUTO = N_("Auto")
@@ -150,6 +153,9 @@ class EntriesTab(QWidget):
         self.table = QTableWidget(0, len(self.COLUMNS))
         self.table.setObjectName("entries")
         self.table.setHorizontalHeaderLabels([tr(c) for c in self.COLUMNS])
+        requires = self.table.horizontalHeaderItem(6)
+        if requires is not None:
+            requires.setToolTip(tr(REQUIRES_TIP))
         plain_table(self.table, ROW_PX)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -443,6 +449,7 @@ class EntriesTab(QWidget):
             self.table.setItem(row, column, item)
         note = QLineEdit(entry.note)
         note.setCursorPosition(0)  # a long note shows its start
+        tip_when_cut(note)
         note.setProperty("kind", "cell")
         note.setPlaceholderText(tr("add note"))
         note.setReadOnly(locked)
@@ -534,7 +541,7 @@ class EntriesTab(QWidget):
         if header is None or header.chip is None:
             return "—"
         low, high = format_revision(header.min_rev_full), format_revision(header.max_rev_full)
-        return tr(f"chip {low}{EN_DASH}{high}")
+        return f"{low}{EN_DASH}{high}"  # the column's title says what it is
 
     # ---- edits ------------------------------------------------------------------------
 
