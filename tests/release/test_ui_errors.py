@@ -205,7 +205,7 @@ def test_damaged_and_foreign_files_as_entries(
     tags = ui.header_tags(window)
     if not ("ESP32-S3" in tags and any(t.startswith("ESP32-P4") for t in tags)):
         problems.append(f"header tags {tags}")
-    if "multi" not in ui.row_texts(window, "Mixed"):
+    if tr("multi") not in ui.row_texts(window, "Mixed"):
         problems.append(f"sidebar row {ui.row_texts(window, 'Mixed')}")
     ui.no_problems(problems)
 

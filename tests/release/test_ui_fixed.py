@@ -398,7 +398,7 @@ def test_mcu_column_and_multi_chip_firmware(
     p4_label = next((t for t in tags if t.startswith("ESP32-P4")), None)
     if "ESP32-S3" not in tags or p4_label is None:
         problems.append(f"header tags {tags} do not list both chips")
-    if "multi" not in ui.row_texts(window, "Kit"):
+    if tr("multi") not in ui.row_texts(window, "Kit"):
         problems.append(f"sidebar row {ui.row_texts(window, 'Kit')} does not say multi")
     calib_row = ui.entry(window, "calib.bin")
     if calib_row.mcu != "—":
@@ -471,15 +471,24 @@ def test_enable_disable_and_entry_notes(
 def test_entry_column_widths_are_kept(
     embr: Start, file_dialogs: kit.FileDialogs, language: Language, tmp_path: Path
 ) -> None:
-    """Columns Address…Image requires can be dragged; widths are saved in
-    settings.ini [ui] entry_columns; Note keeps at least 120 px; no horizontal scrolling."""
+    """Columns Address…Image requires can be dragged where there is room; widths are saved
+    in settings.ini [ui] entry_columns; Note keeps at least 120 px. In a window too narrow
+    for every column the table scrolls sideways instead of cutting a column off."""
     root = tmp_path / "embr"
     app = embr(root, language)
     window = app.window
     files = kit.hello_files("esp32s3_hello", tmp_path / "bins")
     ui.fixed_firmware(window, file_dialogs, "Cols", files)
-    table = window.firmware_view.entries.table
+    entries = window.firmware_view.entries
+    table = entries.table
     header = table.horizontalHeader()
+    window.resize(1100, window.height())  # every column at its narrowest: it scrolls
+    kit.pump(100)
+    assert entries.columns.overflow
+    assert table.horizontalScrollBar().maximum() > 0
+    window.resize(1920, window.height())  # room to widen a column
+    kit.pump(100)
+    assert not entries.columns.overflow
     before = header.sectionSize(4)  # Kind
     edge = header.sectionViewportPosition(4) + header.sectionSize(4) - 1
     y = header.height() // 2
@@ -497,10 +506,7 @@ def test_entry_column_widths_are_kept(
     widened = header.sectionSize(4)
     assert widened >= before + 30, (before, widened)
     assert header.sectionSize(7) >= 120
-    shown = sum(
-        header.sectionSize(c) for c in range(table.columnCount()) if not header.isSectionHidden(c)
-    )
-    assert shown <= table.viewport().width() + 1
+    assert not entries.columns.overflow
     app.close()
     import configparser
 
@@ -738,8 +744,8 @@ def test_entry_files_missing_changed_and_relocated(
         problems.append(f"entry tags {ui.entry(window, APP).tags}")
     if tr("file missing") not in ui.header_tags(window):
         problems.append(f"header tags {ui.header_tags(window)}")
-    if chr(0xD7) not in ui.row_texts(window, "Watched"):
-        problems.append(f"sidebar row {ui.row_texts(window, 'Watched')} has no ×")  # noqa: RUF001
+    if tr("file missing") not in ui.row_states(window, "Watched"):
+        problems.append(f"sidebar row states {ui.row_states(window, 'Watched')}")
     if not ui.has_check(window, "File missing", "REFUSE"):
         problems.append(f"checks {ui.checks(window)}")
 
@@ -763,8 +769,8 @@ def test_entry_files_missing_changed_and_relocated(
         problems.append(f"banner {ui.banner(window)!r}, expected {changed!r}")
     if tr("content changed") not in ui.entry(window, BOOT).tags:
         problems.append(f"bootloader tags {ui.entry(window, BOOT).tags}")
-    if "!" not in ui.row_texts(window, "Watched"):
-        problems.append(f"sidebar row {ui.row_texts(window, 'Watched')} has no !")
+    if tr("needs confirmation") not in ui.row_states(window, "Watched"):
+        problems.append(f"sidebar row states {ui.row_states(window, 'Watched')}")
     if not ui.has_check(window, "Needs confirmation", "REFUSE"):
         problems.append(f"checks {ui.checks(window)}")
     button = ui.banner_button(window)

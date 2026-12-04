@@ -92,7 +92,7 @@ def test_theme_menu(embr: Start, language: Language) -> None:
 @ui.LANGUAGES
 def test_language_menu_and_restart_dialog(embr: Start, language: Language) -> None:
     """The choice is saved; the dialog says it applies after a restart, buttons
-    Restart and OK; OK keeps Embr open, Restart closes it for a restart."""
+    Restart and Later; Later keeps Embr open, Restart closes it for a restart."""
     root_language = language
     app = embr(language=root_language)
     window, root = app.window, app.paths.root
@@ -103,7 +103,7 @@ def test_language_menu_and_restart_dialog(embr: Start, language: Language) -> No
     def keep_open(driver: kit.DialogDriver) -> None:
         seen.append(ui.dialog_texts(driver))
         assert kit.same_text(kit.text_of(driver.dialog.ok), "Restart")  # type: ignore[attr-defined]
-        assert kit.same_text(kit.text_of(driver.dialog.cancel), "OK")  # type: ignore[attr-defined]
+        assert kit.same_text(kit.text_of(driver.dialog.cancel), "Later")  # type: ignore[attr-defined]
         driver.cancel()
 
     with kit.expect_dialog(keep_open, title="Language"):
@@ -273,11 +273,11 @@ def _layout_problems(window: Any) -> list[str]:
     problems += [f"top bar: {p}" for p in ui.clipped(window.topbar)]
     table = window.firmware_view.entries.table
     header = table.horizontalHeader()
-    used = sum(
-        header.sectionSize(c) for c in range(table.columnCount()) if not header.isSectionHidden(c)
-    )
-    if used > table.viewport().width() + 1:
-        problems.append(f"entries table wider than its view: {used} > {table.viewport().width()}")
+    # wider than its view, the table scrolls sideways to its last column
+    hidden = sum(header.sectionSize(c) for c in range(table.columnCount()))
+    hidden -= table.viewport().width()
+    if hidden > table.horizontalScrollBar().maximum() + 1:
+        problems.append(f"entries table cut off: {hidden} px beyond its scroll range")
     if header.sectionSize(7) < 120:
         problems.append(f"Note column {header.sectionSize(7)} px (< 120)")
     return problems
@@ -315,9 +315,9 @@ def test_narrow_window_and_sidebar(
         problems.append("the sidebar does not fold away at 1100 px")
     problems += [f"1100 px, no sidebar: {p}" for p in _layout_problems(window)]
     QTest.keyClick(window, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
-    kit.pump(200)
-    if not window.sidebar_panel.isVisible():
-        problems.append("Ctrl+B does not show the sidebar")
+    # the sidebar slides in: shown once the motion ends
+    kit.wait_until(window.sidebar_panel.isVisible, 3, message="Ctrl+B does not show the sidebar")
+    kit.pump(100)
     _drag_handle(window, 1, -400)  # the sidebar to its narrowest
     kit.pump(200)
     new = window.sidebar_panel.new_button

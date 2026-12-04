@@ -2,6 +2,7 @@
 archive, in English and Simplified Chinese, including a merge target
 that exists or is not writable."""
 
+import re
 import shutil
 from collections.abc import Callable
 from datetime import date
@@ -304,7 +305,8 @@ def test_archive_entry_and_clean_archive(
     holds = sum(p.stat().st_size for p in (root / "data" / "archive").glob("*.bin"))
     if ui.plain(tr(f"The archive holds 2 files ({holds:,} bytes).")) not in seen[0]:
         problems.append(f"no archive summary: {seen[0]}")
-    if "Gone (1)" not in seen[0] or "Keep (1)" not in seen[0]:
+    opening = f"[({chr(0xFF08)}]"  # the Chinese text has a full-width parenthesis
+    if not all(re.search(rf"{name}\s*{opening}1\b", seen[0]) for name in ("Gone", "Keep")):
         problems.append(f"the referring firmware are not listed: {seen[0]}")
     if ui.plain(tr("<b>Nothing to clean:</b> every archived file is in use.")) not in seen[0]:
         problems.append(f"no 'nothing to clean' line: {seen[0]}")

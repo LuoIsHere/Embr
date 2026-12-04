@@ -355,7 +355,7 @@ def test_content_change_is_followed_automatically(
         problems.append(f"banner shown: {ui.banner(window)!r}")
     if not ui.has_check(window, "Build resolved", "PASS"):
         problems.append(f"checks {ui.checks(window)}")
-    if "!" in ui.row_texts(window, "hello_esp32s3"):
+    if tr("needs confirmation") in ui.row_states(window, "hello_esp32s3"):
         problems.append("sidebar marks the firmware as needing confirmation")
     if json.dumps(_doc(root, "hello_esp32s3")["last_resolved"]) == before:
         problems.append("last_resolved not updated on disk")
@@ -389,8 +389,8 @@ def test_build_changes_that_need_confirmation(
                 problems.append(f"banner lacks {tr(line)!r}: {text!r}")
         if tr("needs confirmation") not in ui.header_tags(window):
             problems.append(f"header tags {ui.header_tags(window)}")
-        if "!" not in ui.row_texts(window, name):
-            problems.append(f"sidebar row {ui.row_texts(window, name)}")
+        if tr("needs confirmation") not in ui.row_states(window, name):
+            problems.append(f"sidebar row states {ui.row_states(window, name)}")
         if not ui.has_check(window, "Build changed: confirm entries", "REFUSE"):
             problems.append(f"checks {ui.checks(window)}")
         button = ui.banner_button(window)
@@ -465,8 +465,8 @@ def test_build_folder_missing_and_change_directory(
         problems.append(f"banner {text!r} / button {kit.text_of(ui.banner_button(window))!r}")
     if tr("build output missing") not in ui.header_tags(window):
         problems.append(f"header tags {ui.header_tags(window)}")
-    if chr(0xD7) not in ui.row_texts(window, name):
-        problems.append(f"sidebar row {ui.row_texts(window, name)}")
+    if tr("file missing") not in ui.row_states(window, name):
+        problems.append(f"sidebar row states {ui.row_states(window, name)}")
     if not ui.has_check(window, "Build output missing", "REFUSE"):
         problems.append(f"checks {ui.checks(window)}")
     if ui.entry_names(window) != ui.S3_FILES:
@@ -532,8 +532,8 @@ def test_build_incomplete_and_being_written(
             problems.append(f"{case}: header tags {ui.header_tags(window)}")
         if not ui.has_check(window, "Build incomplete", "REFUSE"):
             problems.append(f"{case}: checks {ui.checks(window)}")
-        if chr(0xD7) not in ui.row_texts(window, name):
-            problems.append(f"{case}: sidebar row {ui.row_texts(window, name)}")
+        if tr("build incomplete") not in ui.row_states(window, name):
+            problems.append(f"{case}: sidebar row states {ui.row_states(window, name)}")
 
     (build / APP).write_bytes(good[build / APP][:96])  # truncated
     ui.make_old(build / APP, 1800)

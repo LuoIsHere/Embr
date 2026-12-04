@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QMenu,
+    QToolButton,
     QWidget,
     QWidgetAction,
 )
@@ -348,6 +349,15 @@ def row_texts(window: Any, name: str, kind: str = "firmware") -> list[str]:
     """Every visible text of a sidebar row (name, origin, tags, count)."""
     kit.pump()
     return kit.all_texts(row_widget(window, kit.sidebar_row(window, name, kind)))
+
+
+def row_states(window: Any, name: str, kind: str = "firmware") -> list[str]:
+    """What the state icons of a sidebar row say (their accessible names, translated)."""
+    from embr.ui.widgets import IconLabel
+
+    kit.pump()
+    row = row_widget(window, kit.sidebar_row(window, name, kind))
+    return [w.accessibleName() for w in row.findChildren(IconLabel) if w.isVisible()]
 
 
 def group_row(window: Any, project: str, group: str) -> Any:
@@ -830,6 +840,11 @@ def clipped(
             continue
         if isinstance(widget, Switch):  # draws no text; its label beside it is measured
             continue
+        if (
+            isinstance(widget, QToolButton)
+            and widget.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        ):
+            continue  # its text is the tooltip and accessible name, not drawn
         if isinstance(widget, QLabel) and not widget.pixmap().isNull() and not widget.text():
             continue
         if isinstance(widget, (QLabel, QAbstractButton)) and kit.text_of(widget):
@@ -1003,6 +1018,7 @@ def english_leftovers(texts: Iterable[str], data: Iterable[str] = ()) -> list[st
         rest = re.sub(r"0x[0-9A-Fa-f]+", " ", rest)
         rest = re.sub(r"\bCOM\d+\b|\b[0-9A-F]{4}:[0-9A-F]{4}\b", " ", rest)  # ports, VID:PID
         rest = re.sub(r"\blogs/[\w/.]*", " ", rest)
+        rest = re.sub(r"\bembr-cli(\s+[a-z][a-z-]*)?", " ", rest)  # a command, typed as is
         rest = re.sub(r"\b[\w\-.]+\.(bin|json|ini|embr|toml|log|txt|csv|elf|py)\b", " ", rest)
         words = [
             w.strip(".-/\\")

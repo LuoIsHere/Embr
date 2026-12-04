@@ -79,11 +79,12 @@ def test_project_create_rename_and_unique_names(embr: Start, language: Language)
 
 @ui.LANGUAGES
 def test_project_odd_and_overlong_names(embr: Start, language: Language) -> None:
-    """Names are free text: shown literally (never as markup), kept as typed; a long name
-    is elided in the sidebar and does not widen the window or push controls out."""
+    """Names are free text but for the characters a name cannot contain: shown literally
+    (an entity is never turned into the character it stands for), kept as typed; a long
+    name is elided in the sidebar and does not widen the window or push controls out."""
     app = embr(language=language)
     window, root = app.window, app.paths.root
-    odd = '<b>bold</b> & "q" / \\ : * ? | 中文 ✓ <i>'
+    odd = "&amp; bold &lt;i&gt; & 'q' [x] {y} #% 中文 ✓"
     problems: list[str] = []
     ui.new_project(window, odd)
     kit.wait_log(window, f"[project] created '{odd}'")
