@@ -39,7 +39,7 @@ from embr.core.flasher.checks import (
 )
 from embr.core.flasher.plan import adjust_reset
 from embr.core.serial import ConnectionType, PortInfo
-from embr.i18n import N_
+from embr.i18n import LIST_SEPARATOR, N_
 
 
 class CheckState(StrEnum):
@@ -248,7 +248,7 @@ def _build(status: TrackStatus) -> CheckItem:
             detail = N_(f"{detail} · updated {time}") if detail else N_(f"updated {time}")
         return CheckItem(CheckState.PASS, N_("Build resolved"), detail)
     reasons = status.problems or tuple(c.message for c in status.changes[:3])
-    return CheckItem(CheckState.REFUSE, _BUILD_TITLES[status.state], "; ".join(reasons))
+    return CheckItem(CheckState.REFUSE, _BUILD_TITLES[status.state], LIST_SEPARATOR.join(reasons))
 
 
 _BUILD_TITLES = {
@@ -265,6 +265,6 @@ def _reset(firmware: Firmware, port: PortInfo | None) -> CheckItem:
     before, after, reasons = adjust_reset(connection, firmware.before, firmware.after)
     used = f"before={before} · after={after}"
     if reasons:
-        detail = f"{used} ({'; '.join(reasons)})"
+        detail = LIST_SEPARATOR.join((used, *reasons))  # translated part by part
         return CheckItem(CheckState.WARN, N_("Reset policy adjusted to connection"), detail)
     return CheckItem(CheckState.PASS, N_("Reset policy"), used)

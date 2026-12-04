@@ -51,7 +51,7 @@ def test_the_dialog_shows_the_merged_size(window: EmbrWindow, tmp_path: Path) ->
             QTimer.singleShot(20, look)
             return
         seen.append(_size_line(dialog))
-        (pad,) = [b for b in dialog.findChildren(QCheckBox) if "pad" in b.text()]
+        (pad,) = [b for b in dialog.findChildren(QCheckBox) if "Pad" in b.text()]
         pad.setChecked(True)
         seen.append(_size_line(dialog))
         dialog.reject()

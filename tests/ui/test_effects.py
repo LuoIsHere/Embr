@@ -44,3 +44,13 @@ def test_scrim_colours_are_read_with_their_alpha() -> None:
     color = css_color("rgba(0, 0, 0, 0.28)")
     assert (color.red(), color.alpha()) == (0, round(0.28 * 255))
     assert css_color("#ffffff").name() == "#ffffff"
+
+
+def test_without_animations_a_busy_line_shows_the_track_alone(qapp: QCoreApplication) -> None:
+    line = ProgressLine()
+    line.set_colors("#dddddd", "#ff0000", "#00ff00", "#0000ff")
+    line.resize(200, ProgressLine.HEIGHT)
+    line.set_busy(True)  # animations are off in tests: no sweep runs
+    image = line.grab().toImage()
+    colors = {image.pixelColor(x, ProgressLine.HEIGHT // 2).name() for x in range(5, 195)}
+    assert "#ff0000" not in colors

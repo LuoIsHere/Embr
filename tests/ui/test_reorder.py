@@ -6,14 +6,14 @@ import tomllib
 import pytest
 import tomli_w
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QKeyEvent, QMouseEvent
+from PySide6.QtGui import QKeyEvent, QMouseEvent, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QTreeWidgetItem
+from PySide6.QtWidgets import QApplication, QTreeWidgetItem, QWidget
 
 from embr.app.sorting import SortMode
 from embr.core.project import PROJECT_SCHEMA_VERSION
 from embr.ui import motion, reorder
-from embr.ui.reorder import Block, Slide
+from embr.ui.reorder import Block, Colors, Overlay, Slide
 from embr.ui.sidebar import SEARCH_DELAY_MS, FirmwareTree
 from embr.ui.window import EmbrWindow
 
@@ -83,7 +83,7 @@ def test_a_slide_jumps_while_animations_are_off() -> None:
 
 
 def _shown(window: EmbrWindow) -> FirmwareTree:
-    window.resize(1100, 800)
+    window.resize(1280, 800)  # wide enough for the sidebar (AUTO_HIDE_WIDTH)
     window.show()
     window.changed()
     QApplication.processEvents()
@@ -480,3 +480,23 @@ def test_the_dragged_pictures_keep_the_screen_resolution(
     assert picture.devicePixelRatio() == 1.5
     assert picture.width() == round(tree.viewport().width() * 1.5)
     assert picture.height() == round(block.height * 1.5)
+
+
+def test_the_lifted_box_is_as_tall_as_its_rows_on_a_scaled_display(qapp: object) -> None:
+    viewport = QWidget()
+    viewport.resize(200, 200)
+    pictures: dict[str, QPixmap] = {}
+    for key in ("a", "b"):
+        picture = QPixmap(300, 60)  # 200 x 40 points at 1.5 pixels per point
+        picture.setDevicePixelRatio(1.5)
+        picture.fill(Qt.GlobalColor.transparent)
+        pictures[key] = picture
+    spans = [Block("a", 0, 1, 0, 40), Block("b", 1, 1, 40, 40)]
+    colors = Colors("#000000", "#ff0000", "#ff0000", "#00ff00")
+    overlay = Overlay(viewport, spans, pictures, lambda: 0, colors)
+    overlay.lift(0, 0)
+
+    image = overlay.grab().toImage()
+
+    assert image.pixelColor(100, 20).name() == "#ff0000"  # the lifted row
+    assert image.pixelColor(100, 50).name() == "#000000"  # below it: no box

@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import (
-    QCheckBox,
     QDialog,
     QFileDialog,
     QLineEdit,
+    QPlainTextEdit,
     QWidget,
 )
 
@@ -22,7 +23,10 @@ from embr.core.firmware.model import Firmware
 from embr.core.flasher.protocol import InfoEvent
 from embr.i18n import N_, tr
 from embr.ui.dialogs.base import Dialog, Placement, PlacementFields, confirm, replace_ok
-from embr.ui.widgets import browse_row, label
+from embr.ui.widgets import WrapCheckBox, browse_row, label, show_lines
+
+COMMAND_LINES = 4
+"""Height of the merge dialog's command box, in lines; a longer command scrolls."""
 
 IMPORT_LABEL = N_("Import into Embr as a firmware")
 """Read flash and merge: keep the result in the firmware list too (checked by default)."""
@@ -42,13 +46,13 @@ def merge(
     dialog = Dialog(parent, tr("Merge to .bin"), tr("Merge"), danger=False)
     offset = QLineEdit("0x0")
     dialog.field(tr("Start offset (hex)"), offset)
-    pad = QCheckBox(tr("pad to the whole flash size"))
+    pad = WrapCheckBox(tr("Pad to the whole flash size"))
     dialog.body.addWidget(pad)
     output = QLineEdit(str(default_output))
     row, browse = browse_row(output)
     dialog.body.addWidget(label(tr("Save as"), tone="3"))
     dialog.body.addLayout(row)
-    add = QCheckBox(tr(IMPORT_LABEL))
+    add = WrapCheckBox(tr(IMPORT_LABEL))
     add.setChecked(True)
     dialog.body.addWidget(add)
     dialog.text(
@@ -60,8 +64,24 @@ def merge(
     )
     size = label("", tone="2")
     dialog.body.addWidget(size)
-    command = label("", tone="3", wrap=True, mono=True)
+    problem = label("", tone="3", wrap=True)
+    dialog.body.addWidget(problem)
+    caption = label(tr("Equivalent command"), tone="3")
+    dialog.body.addWidget(caption)
+    # a box of a few lines that scrolls: a long command (paths, hashes) has no place to
+    # break, and as a label it would widen the dialog or be cut off
+    command = QPlainTextEdit()
+    command.setReadOnly(True)
+    command.setProperty("kind", "notes")
+    command.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    show_lines(command, COMMAND_LINES)
     dialog.body.addWidget(command)
+
+    def show_problem(text: str) -> None:
+        problem.setText(text)
+        problem.show()
+        for widget in (caption, command):
+            widget.hide()
 
     def options() -> MergeOptions | None:
         try:
@@ -75,10 +95,10 @@ def merge(
         dialog.ok.setEnabled(False)
         size.hide()
         if chosen is None:
-            command.setText(tr("The start offset is not a hex number."))
+            show_problem(tr("The start offset is not a hex number."))
             return
         if output.text().strip() and Path(output.text().strip()).is_dir():
-            command.setText(tr("Save as is a folder; enter a file name."))
+            show_problem(tr("Save as is a folder; enter a file name."))
             return
         try:
             line = (
@@ -86,10 +106,13 @@ def merge(
                 if as_given
                 else merger.command(firmware.id, Path(output.text()), chosen)
             )
-            command.setText(line)
         except (PlanError, ValueError) as exc:  # e.g. checked entries for two chips
-            command.setText(tr(str(exc)))
+            show_problem(tr(str(exc)))
             return
+        command.setPlainText(line)
+        problem.hide()
+        for widget in (caption, command):
+            widget.show()
         dialog.ok.setEnabled(True)
         try:
             merged = (
@@ -179,10 +202,10 @@ def read_flash(
 ) -> ReadRequest | None:
     """`folder`: where the file goes by default (the last one used)."""
     dialog = Dialog(parent, tr("Read flash"), tr("Read"), danger=False)
-    whole = QCheckBox(
-        tr(f"whole flash ({info.flash_size})")
+    whole = WrapCheckBox(
+        tr(f"Whole flash ({info.flash_size})")
         if info.flash_size
-        else tr("whole flash (size not detected)")
+        else tr("Whole flash (size not detected)")
     )
     whole.setChecked(True)
     dialog.body.addWidget(whole)
@@ -192,9 +215,9 @@ def read_flash(
     mac = (info.mac or "unknown").replace(":", "")
     output = QLineEdit(str(folder / f"{info.chip}_{mac}_{datetime.now():%Y%m%d-%H%M%S}.bin"))
     row, browse = browse_row(output)
-    dialog.body.addWidget(label(tr("Save to"), tone="3"))
+    dialog.body.addWidget(label(tr("Save as"), tone="3"))
     dialog.body.addLayout(row)
-    add = QCheckBox(tr(IMPORT_LABEL))
+    add = WrapCheckBox(tr(IMPORT_LABEL))
     add.setChecked(True)
     dialog.body.addWidget(add)
     placement = PlacementFields(dialog, library, project_id, device)

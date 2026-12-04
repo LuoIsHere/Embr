@@ -5,6 +5,10 @@ language: the exact key, else a template key whose {0}, {1}… placeholders matc
 text (so formatted strings translate: tr(f"{name}: file missing") finds the key
 "{0}: file missing"); each placeholder value is passed through tr() too (exact key
 or template), so a message built from other messages translates as a whole.
+A message made of parts joined by LIST_SEPARATOR (reasons, problems) that no key matches as
+a whole is translated part by part, each part as long as a key still matches it: a
+placeholder takes in a separator only within a whole message of the table, so a template
+cannot swallow the parts before it.
 Text without a translation is returned unchanged, and English (the default) returns
 everything unchanged. Logs never go through tr(); words that stay in English
 (PASS, Flash, chip names, esptool modes…) are simply left untranslated in the table.
@@ -46,13 +50,17 @@ def set_language(language: Language) -> None:
     """Use `language` (ENGLISH or ZH_CN) from now on. ValueError for SYSTEM."""
     global _current, _exact, _patterns
     found = table(language)
-    patterns: list[tuple[re.Pattern[str], tuple[int, ...], str]] = []
+    patterns: list[tuple[re.Pattern[str], tuple[int, ...], str, str]] = []
+    placeholder = _placeholder(found)
     for key, value in found.items():
-        compiled = _compile(key)
+        compiled = _compile(key, placeholder)
         if compiled is not None:
-            patterns.append((*compiled, value))
-    patterns.sort(key=lambda p: -len(p[0].pattern))  # the most specific template first
-    _current, _exact, _patterns = language, found, patterns
+            patterns.append((*compiled, value, key))
+    # the most specific template first: the most fixed text (placeholders not counted)
+    specific = {key: len(re.sub(r"\{\d+\}", "", key)) for key in found}
+    patterns.sort(key=lambda p: -specific[p[3]])
+    _current, _exact = language, found
+    _patterns = [(pattern, order, value) for pattern, order, value, _ in patterns]
 
 
 def current() -> Language:
@@ -76,6 +84,29 @@ def tr(text: str) -> str:
     """`text` in the current language (see the module docstring)."""
     if not _exact:
         return text
+    found = _translated(text)
+    if found is not None:
+        return found
+    # the parts of a list, each as long as possible: a part may itself hold separators
+    # (a message whose wording has one, a list inside a message's placeholder)
+    parts = _SEPARATOR.split(text)
+    if len(parts) == 1:
+        return text
+    shown: list[str] = []
+    start = 0
+    while start < len(parts):
+        for end in range(len(parts), start, -1):
+            piece = LIST_SEPARATOR.join(parts[start:end])
+            found = _translated(piece) if end - start > 1 else tr(piece)
+            if found is not None:
+                shown.append(found)
+                start = end
+                break
+    return _exact.get(LIST_SEPARATOR, LIST_SEPARATOR).join(shown)
+
+
+def _translated(text: str) -> str | None:
+    """`text` translated as one message (an exact key or a template); None if none fits."""
     found = _exact.get(text)
     if found is not None:
         return found
@@ -86,12 +117,18 @@ def tr(text: str) -> str:
             for group, index in zip(match.groups(), order, strict=True):
                 values[index] = tr(group)
             return value.format(*values)
-    return text
+    return None
 
 
 def N_(text: str) -> str:
     """Return `text` unchanged; marks an app-layer message for keys_in_source()."""
     return text
+
+
+LIST_SEPARATOR = N_("; ")
+"""Between the parts of a message built from several (see the module docstring)."""
+ITEM_SEPARATOR = N_(", ")
+"""Between the items of a list in running text (names, options)."""
 
 
 def template_key(parts: Sequence[str | None]) -> str:
@@ -141,7 +178,29 @@ _patterns: list[tuple[re.Pattern[str], tuple[int, ...], str]] = []
 """(pattern, placeholder index of each group, translation) for template keys."""
 
 
-def _compile(key: str) -> tuple[re.Pattern[str], tuple[int, ...]] | None:
+_ENTITY = r"&(?:[A-Za-z]+|#[0-9]+|#x[0-9A-Fa-f]+);"
+"""An HTML entity in rich text, such as "&gt;"."""
+_SEPARATOR = re.compile(
+    r"(?<!&[A-Za-z]{2})(?<!&[A-Za-z]{3})(?<!&[A-Za-z]{4})(?<!&[A-Za-z]{5})(?<!&#[0-9]{2})"
+    + re.escape(LIST_SEPARATOR)
+)
+"""LIST_SEPARATOR, but not the end of an HTML entity followed by a space ("-&gt; ")."""
+
+
+def _placeholder(found: Mapping[str, str]) -> str:
+    """What a placeholder matches: text without a LIST_SEPARATOR, or a whole message of the
+    table that has one in its own wording (a separator there joins no list)."""
+    own = sorted(
+        (k for k in found if LIST_SEPARATOR in k and _compile(k, "") is None),
+        key=len,
+        reverse=True,  # the longest first: a key that starts another is not taken for it
+    )
+    words = "".join(f"{re.escape(k)}|" for k in own)
+    # an HTML entity ("&gt;") is taken whole: its ";" followed by a space is no separator
+    return f"((?:{words}(?:{_ENTITY}|(?!{re.escape(LIST_SEPARATOR)}).)+?))"
+
+
+def _compile(key: str, placeholder: str) -> tuple[re.Pattern[str], tuple[int, ...]] | None:
     pieces: list[str] = []
     order: list[int] = []
     for literal, field, _, _ in string.Formatter().parse(key):
@@ -149,7 +208,7 @@ def _compile(key: str) -> tuple[re.Pattern[str], tuple[int, ...]] | None:
         if field is not None:
             if not field.isdigit():
                 return None
-            pieces.append("(.+?)")
+            pieces.append(placeholder)
             order.append(int(field))
     if not order:
         return None

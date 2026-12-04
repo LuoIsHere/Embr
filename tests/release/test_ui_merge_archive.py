@@ -41,7 +41,7 @@ def _merge(
 
     def fill(driver: kit.DialogDriver) -> None:
         kit.type_text(driver.line_edit("Start offset (hex)"), offset, finish="tab")
-        driver.check("pad to the whole flash size", pad)
+        driver.check("Pad to the whole flash size", pad)
         driver.check("Import into Embr as a firmware", add)
         if output is not None:
             dialogs.queue_save(output)

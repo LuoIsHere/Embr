@@ -426,10 +426,10 @@ def test_read_flash_region_saved_and_imported(
     size = _flash_size(window)
 
     def read(driver: kit.DialogDriver) -> None:
-        driver.check(f"whole flash ({size})", False)
+        driver.check(f"Whole flash ({size})", False)
         driver.type("Start address (hex)", "0x0")
         driver.type("Size (hex)", "0x10000")
-        driver.type("Save to", str(out))
+        driver.type("Save as", str(out))
         assert driver.checkbox("Import into Embr as a firmware").isChecked()
         driver.pick("Place in", "Standalone (no project)")
         driver.ok()

@@ -9,6 +9,7 @@ colour is mixed into a dark surface (it turns brown or muddy).
 
 from dataclasses import dataclass
 from importlib.resources import files
+from pathlib import Path
 
 from PySide6.QtGui import QFont, QFontDatabase
 
@@ -260,6 +261,8 @@ def style_sheet(p: Palette) -> str:
     # data text (paths, addresses, commands, MAC) uses the interface font too, whose digits
     # are tabular; only the log keeps a monospace font for esptool's aligned output
     data = ", ".join(f'"{f}"' for f in UI_FAMILIES)
+    # the style sheet draws no arrow without an image (and the style is not asked to draw one)
+    arrow = Path(str(files("embr.resources").joinpath("icons", "chevron-down.svg"))).as_posix()
     return f"""
 * {{ outline: none; }}
 QWidget {{ color: {p.fg}; }}
@@ -282,6 +285,7 @@ QToolTip {{ background: {p.raised}; color: {p.fg}; border: 1px solid {p.line_str
 QLabel[tone="2"] {{ color: {p.fg_2}; }}
 QLabel[tone="3"] {{ color: {p.fg_3}; }}
 QLabel[tone="bad"] {{ color: {p.bad}; }}
+QLabel:disabled, QLabel[tone]:disabled {{ color: {p.fg_dis}; }}
 QLabel[mono="1"] {{ font-family: {data}; font-size: {MONO_PX}px; }}
 QWidget[size="small"] {{ font-size: {SMALL_PX}px; }}
 QWidget[size="micro"] {{ font-size: {MICRO_PX}px; }}
@@ -394,7 +398,7 @@ QLineEdit[kind="search"] {{ background: {p.onchrome}; border: 1px solid {p.onchr
 QLineEdit[kind="search"]:hover {{ border-color: {p.onchrome}; }}
 QLineEdit[kind="search"]:focus {{ border-color: {p.accent}; }}
 QLineEdit[kind="cell"] {{ background: transparent; border: 1px solid transparent;
-  border-radius: {R_SM}px; padding: 0px 4px; min-height: {CONTROL_SM}px; }}
+  border-radius: {R_SM}px; padding: 0px 1px; min-height: {CONTROL_SM}px; }}
 QLineEdit[kind="cell"]:hover {{ background: {p.sunken}; border-color: transparent; }}
 QLineEdit[kind="cell"]:focus {{ background: {p.content}; border-color: {p.accent}; }}
 QLineEdit[kind="cell"]:read-only {{ background: transparent; border-color: transparent; }}
@@ -402,7 +406,9 @@ QLineEdit[kind="cell"][mono="1"] {{ font-family: {data}; font-size: {MONO_PX}px;
 QComboBox[kind="cell"] {{ padding: 0px 3px; min-height: {CONTROL_SM}px; border-radius: {R_SM}px; }}
 QLineEdit[kind="mono"] {{ font-family: {data}; font-size: {MONO_PX}px; }}
 QComboBox:disabled {{ color: {p.fg_2}; background: {p.sunken}; border-color: {p.line}; }}
-QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox::drop-down {{ border: none; width: 20px; }}
+QComboBox::down-arrow {{ image: url({arrow}); width: 12px; height: 12px; }}
+QComboBox::down-arrow:disabled {{ image: none; }}
 QComboBox QAbstractItemView {{ background: {p.raised}; border: 1px solid {p.line_strong};
   selection-background-color: {p.hover}; selection-color: {p.fg}; padding: 4px; }}
 
@@ -421,7 +427,7 @@ QTableView {{ background: {p.content}; border: none; gridline-color: transparent
   selection-background-color: {p.accent_soft}; selection-color: {p.fg}; }}
 QTableView::item {{ border-bottom: 1px solid {p.line}; padding: 0px 6px; }}
 QHeaderView::section {{ background: {p.content}; color: {p.fg_3}; border: none;
-  border-bottom: 1px solid {p.line_strong}; padding: 0px 8px; min-height: 30px;
+  border-bottom: 1px solid {p.line_strong}; padding: 0px 9px; min-height: 30px;
   font-size: {SMALL_PX}px; }}
 #records QPushButton[kind="record"] {{ text-align: left; background: transparent; border: none;
   border-bottom: 1px solid {p.line}; border-radius: 0px; padding: 6px 4px; }}

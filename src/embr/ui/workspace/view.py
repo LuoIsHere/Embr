@@ -11,12 +11,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from embr.app.chips import firmware_mcus
 from embr.app.tracking import TrackStatus
 from embr.core import chipinfo
 from embr.core.firmware.model import Firmware, Source
 from embr.core.firmware.tracking import ChangeKind, EntryMark, ResolveState
 from embr.core.versions import Version
-from embr.i18n import N_, tr
+from embr.i18n import ITEM_SEPARATOR, LIST_SEPARATOR, N_, tr
 from embr.ui import effects, motion
 from embr.ui.owner import Owner
 from embr.ui.theme import Palette
@@ -95,10 +96,12 @@ class FirmwareView(QWidget):
         self._firmware = firmware
         if viewing is not None:
             version, shown = viewing
+            text = tr(
+                f"Viewing version #{version.seq} <b>{html.escape(version.name)}</b> (read-only)"
+            )
+            other = self._other_target(shown, firmware)
             self.banner.show_text(
-                tr(
-                    f"Viewing version #{version.seq} <b>{html.escape(version.name)}</b> (read-only)"
-                ),
+                f"{text} {other}" if other else text,
                 tr("Back to current build"),
                 "leave_version",
             )
@@ -117,6 +120,17 @@ class FirmwareView(QWidget):
         self._show_versions(status)
         # the gap above a banner only while one is shown: the page has its own top margin
         self._body.setContentsMargins(16, 0 if self.banner.isHidden() else 8, 16, 0)
+
+    def _other_target(self, shown: Firmware, firmware: Firmware) -> str:
+        """For the banner of a viewed version: what it and the current build are built for,
+        when the two differ (flashing it puts another build on the board); else ""."""
+        context = self._owner.context
+        separator = tr(ITEM_SEPARATOR)
+        old = separator.join(m.label for m in firmware_mcus(context, shown))
+        now = separator.join(m.label for m in firmware_mcus(context, firmware))
+        if not old or not now or old == now:
+            return ""
+        return tr(f"It is built for {old}, the current build for {now}.")
 
     def _show_versions(self, status: TrackStatus) -> None:
         """Only tracking firmware have versions: for others the tab is hidden, and when it
@@ -159,7 +173,8 @@ class FirmwareView(QWidget):
 
     def _tracking_banner(self, status: TrackStatus) -> None:
         firmware = status.firmware
-        problems = html.escape("; ".join(tr(p) for p in status.problems))
+        # joined with the translated separator: a placeholder takes in no "; " list
+        problems = html.escape(tr(LIST_SEPARATOR).join(tr(p) for p in status.problems))
         rebuild = (
             tr("Rebuild the env in PlatformIO")
             if firmware.source == Source.PIO_BUILD

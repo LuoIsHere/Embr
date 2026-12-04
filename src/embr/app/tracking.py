@@ -63,7 +63,7 @@ from embr.core.firmware.tracking import (
     resolve,
 )
 from embr.core.storage.documents import doc_str, doc_tables
-from embr.i18n import N_
+from embr.i18n import LIST_SEPARATOR, N_
 
 SETTLE_SECONDS = 2.0
 """A source file modified less than this long ago means a build is still writing."""
@@ -352,7 +352,8 @@ class Tracker:
         if not status.state.flashable:
             reasons = status.problems or tuple(c.message for c in status.changes[:3])
             why = STATE_TEXT[status.state]
-            raise PlanError(f"{status.firmware.name}: {why}. " + "; ".join(reasons))
+            details = LIST_SEPARATOR.join(reasons)
+            raise PlanError(N_(f"{status.firmware.name}: {why}. {details}"))
         return copy.deepcopy(status.firmware)
 
     # ---- evaluation -------------------------------------------------------------------

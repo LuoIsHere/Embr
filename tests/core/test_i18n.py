@@ -14,6 +14,7 @@ import pytest
 
 import embr
 from embr.i18n import (
+    LIST_SEPARATOR,
     Language,
     current,
     effective,
@@ -189,6 +190,31 @@ def test_chinese_translates_a_placeholder_value_that_is_a_key(chinese: None) -> 
                 assert tr(text) == translation.format(zh[value])
                 return
     pytest.skip("no one-placeholder template and key pair in the Chinese table yet")
+
+
+def test_chinese_translates_the_parts_of_a_joined_message(chinese: None) -> None:
+    """Reasons joined by LIST_SEPARATOR: each part is translated, and a template ending in a
+    placeholder does not take in the parts before it."""
+    zh = table(Language.ZH_CN)
+    head = "Sensor node: changes need confirmation. ESP-IDF: v5.5 -> v6.1"
+    text = LIST_SEPARATOR.join((head, "boot.bin: content changed", "unknown reason"))
+    parts = (
+        zh["{0}: {1}. {2}"].format(
+            "Sensor node", zh["changes need confirmation"], tr("ESP-IDF: v5.5 -> v6.1")
+        ),
+        zh["{0}: content changed"].format("boot.bin"),
+        "unknown reason",
+    )
+    assert tr(text) == zh[LIST_SEPARATOR].join(parts)
+
+
+def test_chinese_keeps_a_message_whose_wording_has_the_separator(chinese: None) -> None:
+    """A reason that is itself "...; ..." is one message, also inside a template."""
+    zh = table(Language.ZH_CN)
+    reason = next(k for k in zh if LIST_SEPARATOR in k and "{" not in k)
+    text = LIST_SEPARATOR.join((f"Sensor node: {reason}. Target chip: A -> B", "unknown"))
+    head = zh["{0}: {1}. {2}"].format("Sensor node", zh[reason], tr("Target chip: A -> B"))
+    assert tr(text) == zh[LIST_SEPARATOR].join((head, "unknown"))
 
 
 # --- table consistency -----------------------------------------------------------------

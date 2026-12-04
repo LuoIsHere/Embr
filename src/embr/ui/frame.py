@@ -449,10 +449,12 @@ class FrameWindow(QMainWindow):
 
     @property
     def sidebar_visible(self) -> bool:
-        return self.sidebar.isVisible()
+        """Shown or to be shown: the sidebar's own state, not isVisible(), which is False for
+        every widget until the window is shown (the layout is restored before that)."""
+        return not self.sidebar.isHidden()
 
     def toggle_sidebar(self) -> None:
-        show = not self.sidebar.isVisible()
+        show = not self.sidebar_visible
         self._user_hid_sidebar = not show
         self._auto_hidden = False
         self._set_sidebar(show)
@@ -467,7 +469,7 @@ class FrameWindow(QMainWindow):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         narrow = self.width() < AUTO_HIDE_WIDTH
-        if narrow and self.sidebar.isVisible() and not self._user_hid_sidebar:
+        if narrow and self.sidebar_visible and not self._user_hid_sidebar:
             self._auto_hidden = True
             self._set_sidebar(False)
         elif not narrow and self._auto_hidden:

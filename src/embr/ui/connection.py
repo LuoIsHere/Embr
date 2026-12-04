@@ -4,7 +4,6 @@ centre column (log_panel)."""
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QMouseEvent, QResizeEvent, QStandardItemModel
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -19,16 +18,18 @@ from embr.app.checklist import CheckItem, CheckState
 from embr.app.identify import IdentifySnapshot
 from embr.core.flasher.protocol import InfoEvent
 from embr.core.serial import ConnectionType, PortInfo, baud_adjustable
-from embr.i18n import N_, tr
+from embr.i18n import ITEM_SEPARATOR, N_, tr
 from embr.ui import effects, icons, motion
 from embr.ui.icons import keys_pixmap
 from embr.ui.sidebar import chip_name
 from embr.ui.theme import LIGHT, Palette
 from embr.ui.widgets import (
+    ElidedComboBox,
     HelpMark,
     IconLabel,
     ProgressLine,
     Switch,
+    WrapCheckBox,
     button,
     clear_layout,
     label,
@@ -144,8 +145,8 @@ class ConnectionPanel(QWidget):
         self._keys: tuple[str, ...] = ("Ctrl", "Enter")
 
         # ---- port, baud, identify ----
-        self.port = QComboBox()
-        self.baud = QComboBox()
+        self.port = ElidedComboBox()
+        self.baud = ElidedComboBox()
         for combo in (self.port, self.baud):  # narrow panel: elide instead of widening it
             combo.setSizeAdjustPolicy(
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
@@ -204,7 +205,7 @@ class ConnectionPanel(QWidget):
         # ---- action: hint, erase option, flash ----
         self.hint = HintLabel()
         self.hint.hide()
-        self.erase_all = QCheckBox(tr("Erase the whole flash before flashing"))
+        self.erase_all = WrapCheckBox(tr("Erase the whole flash before flashing"))
         self.erase_all.setToolTip(tr(ERASE_TIP))
         self.erase_help = HelpMark()
         self.erase_help.setToolTip(tr(ERASE_TIP))
@@ -424,7 +425,7 @@ class ConnectionPanel(QWidget):
             (
                 N_("Security"),
                 label(
-                    ", ".join(enabled)
+                    tr(ITEM_SEPARATOR).join(enabled)
                     if enabled
                     else tr("none (SDM / encryption / secure boot off)")
                 ),
@@ -438,9 +439,16 @@ class ConnectionPanel(QWidget):
         ]
         for row, (key, widget) in enumerate(rows):
             caption = small(label(tr(key), tone="3"))
-            grid.addWidget(caption, row, 0, Qt.AlignmentFlag.AlignTop)
+            # as tall as the value's first line (or the tag), text centred: the smaller
+            # caption sits level with the value instead of at the top of its line
+            widget.ensurePolished()
+            first = widget.sizeHint().height()
             if isinstance(widget, QLabel):
+                first = widget.fontMetrics().height()
                 widget.setWordWrap(True)
+            caption.setMinimumHeight(first)
+            caption.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(caption, row, 0, Qt.AlignmentFlag.AlignTop)
             grid.addWidget(widget, row, 1)
         grid.setColumnStretch(1, 1)
         self.identity.addLayout(grid)
@@ -490,6 +498,7 @@ class ConnectionPanel(QWidget):
         self.erase_all.setChecked(checked)
         self.erase_all.blockSignals(False)
         self.erase_all.setEnabled(enabled and firmware and not self._running)
+        self.erase_help.setEnabled(self.erase_all.isEnabled())
         self.erase_all.setToolTip(tr(ERASE_TIP) if firmware else tr(ERASE_NO_FIRMWARE))
         self._mark_erase_all()
 
@@ -519,7 +528,9 @@ class ConnectionPanel(QWidget):
             restyle(widget)
         self._paint_keys()
         self.erase_all.setEnabled(not running and self.erase_all.isEnabled())
-        self.quick.setEnabled(not running)
+        self.erase_help.setEnabled(self.erase_all.isEnabled())
+        for widget in (self.quick, self.quick_text, self.quick_help):
+            widget.setEnabled(not running)
         self.identify.setEnabled(not running)
         if running:
             self.set_board_actions(False)
@@ -549,7 +560,7 @@ class ConnectionPanel(QWidget):
         self.progress.set_idle(not percent and not self._running)
         self.progress.set_busy(self._running and not percent)  # connecting: length unknown
         self.progress_text.setText(tr(text))
-        self.progress_pct.setText(f"{percent}%" if percent or self._running else "")
+        self.progress_pct.setText(f"{percent}%" if percent else "")  # busy: no number yet
 
 
 def _row(caption: str, widget: QWidget, width: int) -> QHBoxLayout:

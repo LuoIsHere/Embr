@@ -223,7 +223,10 @@ TEXT: dict[str, str] = {
     "secure download mode": "安全下载模式",
     "flash encryption": "flash 加密",
     "secure boot": "安全启动",
-    "in download mode": "in download mode",
+    "in download mode": "处于下载模式",
+    ", ": "、",
+    "; ": "；",
+    "{0}: {1}. {2}": "{0}：{1}。{2}",
     "reset, running": "已复位，正在运行",
     "Chip": "芯片",
     "Chip revision": "芯片版本",
@@ -243,7 +246,7 @@ TEXT: dict[str, str] = {
     ),
     # ---- dialogs ----
     "Cancel": "取消",
-    "Import into Embr as a firmware": "导入 Embr 作为固件",
+    "Import into Embr as a firmware": "作为固件导入 Embr",
     "Close": "关闭",
     "Standalone (no project)": "独立（不属于任何项目）",
     "Place in": "放入",
@@ -324,7 +327,7 @@ TEXT: dict[str, str] = {
     ),
     "Each firmware follows its env's build output: entries and flash settings are read from the files PlatformIO wrote. Embr never builds; when the board or the files change, it tells you. Rebuilds that only change file contents are followed automatically; other changes need confirming.": (
         "每个固件跟随其 env 的构建产物：条目与 flash 参数读取自 PlatformIO 生成的文件。"
-        "Embr 不会编译；设备或文件变化时会给出提示。"
+        "Embr 不会编译；board 设置或文件变化时会给出提示。"
         "重新编译后只有文件内容变化时自动跟随；其他变化需要确认。"
     ),
     "<b>This is the project folder.</b> Pick an env build folder under .pio\\build: {0}": (
@@ -334,16 +337,15 @@ TEXT: dict[str, str] = {
     "Reading the PlatformIO project…": "正在读取 PlatformIO 工程…",
     "Project {0}": "工程 {0}",
     "pio project config failed: {0}. Boards are unknown and the board check is skipped.": (
-        "pio project config 执行失败：{0}。设备未知，跳过设备检查。"
+        "pio project config 执行失败：{0}。board 未知，跳过 board 检查。"
     ),
     "{0} · not built": "{0} · 未构建",
     "{0} · already followed by '{1}'": "{0} · 已被“{1}”跟随",
     "Env build folder": "env 构建目录",
-    "board unknown": "设备未知",
+    "board unknown": "board 未知",
     "chip unknown": "芯片未知",
     "Archive this version": "归档此版本",
     "Archive": "归档",
-    "why this version is kept": "保留此版本的原因",
     "A new archived firmware is created next to <b>{0}</b>, which stays as it is. Files copied into data/archive/:{1}": (
         "将在 <b>{0}</b> 旁边新建一个归档型固件，原固件保持不变。复制到 data/archive/ 的文件：{1}"
     ),
@@ -353,12 +355,14 @@ TEXT: dict[str, str] = {
     "The archive holds {0} files ({1} bytes).": "归档区共有 {0} 个文件（{1} 字节）。",
     "{0} ({1} bytes)": "{0}（{1} 字节）",
     "{0}… {1} bytes, archived {2}": "{0}… {1} 字节，归档于 {2}",
-    "1 file is kept because firmware refers to it: {0}. Archived versions are firmware too; delete one of them first to free its files.": (
-        "1 个文件被固件引用，因此保留：{0}。归档的版本也是固件；要释放其文件，请先删除对应的固件。"
+    "1 file is kept because firmware or their versions use it: {0}. Delete the listed firmware or clean their versions to free it.": (
+        "1 个文件因被固件或其历史版本使用而保留：{0}。删除所列固件或清理其版本后即可释放。"
     ),
-    "{0} files are kept because firmware refers to them: {1}. Archived versions are firmware too; delete one of them first to free its files.": (
-        "{0} 个文件被固件引用，因此保留：{1}。归档的版本也是固件；要释放其文件，请先删除对应的固件。"
+    "{0} files are kept because firmware or their versions use them: {1}. Delete the listed firmware or clean their versions to free them.": (
+        "{0} 个文件因被固件或其历史版本使用而保留：{1}。删除所列固件或清理其版本后即可释放。"
     ),
+    "{0} (1 file)": "{0}（1 个文件）",
+    "{0} ({1} files)": "{0}（{1} 个文件）",
     "<br>…and {0} more": "<br>…另有 {0} 项",
     "<b>Delete 1 file ({0} bytes) that no firmware refers to?</b> This cannot be undone.{1}": (
         "<b>删除 1 个没有固件引用的文件（{0} 字节）？</b>此操作无法撤销。{1}"
@@ -372,7 +376,7 @@ TEXT: dict[str, str] = {
     "Merge to .bin": "合成为 .bin",
     "Merge": "合成",
     "Start offset (hex)": "起始偏移（十六进制）",
-    "pad to the whole flash size": "填充到整片 flash 容量",
+    "Pad to the whole flash size": "填充到整片 flash 容量",
     "Save as": "保存为",
     "Gaps are filled with 0xFF, so every partition inside the written range is overwritten (for example, the NVS partition of the default layout is cleared). A padded image overwrites the whole flash.": (
         "间隙用 0xFF 填充，写入范围内的分区都会被覆盖（例如默认分区布局中的 NVS 分区会被清空）。"
@@ -391,11 +395,10 @@ TEXT: dict[str, str] = {
     ),
     "Read flash": "读取 flash",
     "Read": "读取",
-    "whole flash ({0})": "整片 flash（{0}）",
-    "whole flash (size not detected)": "整片 flash（未检测到容量）",
+    "Whole flash ({0})": "整片 flash（{0}）",
+    "Whole flash (size not detected)": "整片 flash（未检测到容量）",
     "Start address (hex)": "起始地址（十六进制）",
     "Size (hex)": "大小（十六进制）",
-    "Save to": "保存到",
     "When imported, the content is also kept in the archive as a new fixed firmware with one merged entry. A dump includes NVS and may contain Wi-Fi credentials and other secrets.": (
         "导入后，内容还会存入归档区，生成一个含单个 merged 条目的固定型固件。"
         "读出的内容包含 NVS，可能含有 Wi-Fi 凭据等敏感数据。"
@@ -451,7 +454,9 @@ TEXT: dict[str, str] = {
         "归档文件会保留（可用“清理归档”删除没有固件引用的文件）；烧录记录不受影响。"
     ),
     "Also delete all firmware in this project": "同时删除此项目中的所有固件",
-    "Search projects and firmware": "搜索项目和固件",
+    "Search": "搜索",
+    "multi": "多芯片",
+    "(no matches)": "（无匹配项）",
     "Manual order": "手动排序",
     "Recently used": "最近使用",
     "Recently flashed": "最近烧录",
@@ -498,6 +503,9 @@ TEXT: dict[str, str] = {
         "连接会超时，此时请按设备厂商的说明进入下载模式。"
     ),
     "Create a firmware or a project with {0} New in the sidebar.": "用侧栏的 {0} 新建 创建固件或项目。",
+    "Show the sidebar (Ctrl+B) to create a firmware or a project.": (
+        "显示侧栏（Ctrl+B）后可创建固件或项目。"
+    ),
     "Rename firmware": "重命名固件",
     "Unique within the project; a duplicate gets a numeric suffix. Flash records keep the name used at the time.": (
         "在项目内唯一；重名时自动加数字后缀。烧录记录保留当时的名称。"
@@ -525,8 +533,8 @@ TEXT: dict[str, str] = {
     "Available when the running job has finished": "当前任务结束后可用",
     "Unexpected error": "意外错误",
     "Open log folder": "打开日志文件夹",
-    "Embr ran into an unexpected error; the action may not have finished.": (
-        "Embr 遇到了意外错误，相关操作可能没有完成。"
+    "An unexpected error occurred; the operation may not have completed.": (
+        "发生意外错误，操作可能未完成。"
     ),
     "Details were written to logs/{0}.": "详细信息已写入 logs/{0}。",
     "Not re-located": "未重新定位",
@@ -541,6 +549,7 @@ TEXT: dict[str, str] = {
     "Language": "语言",
     "Restart": "重启",
     "OK": "确定",
+    "Later": "稍后",
     "The new language is used after Embr restarts.": "重启 Embr 后使用新的语言。",
     "A job is running: the choice is saved; Restart becomes available when it ends.": (
         "有任务正在运行：选择已保存；任务结束后即可重启。"
@@ -564,7 +573,7 @@ TEXT: dict[str, str] = {
     "new file": "新文件",
     "file missing": "文件缺失",
     "fixed": "固定型",
-    "archived": "已归档",
+    "archived": "归档型",
     "tracks IDF build": "跟随 IDF 构建",
     "tracks PIO build": "跟随 PIO 构建",
     "target switched": "目标已切换",
@@ -596,8 +605,8 @@ TEXT: dict[str, str] = {
     "Files…": "文件…",
     "Attachment…": "附件…",
     "Entries come from the build folder": "条目来自构建目录",
-    "To add files, archive this version (⋯ menu) or create a fixed firmware": (
-        "要添加文件，请归档此版本（⋯ 菜单）或新建固定型固件"
+    "To add files, archive this version (… menu) or create a fixed firmware": (
+        "要添加文件，请归档此版本（… 菜单）或新建固定型固件"
     ),
     "Merge to .bin…": "合成为 .bin…",
     "For {0}; the board is {1}": "适用于 {0}；设备是 {1}",
@@ -616,7 +625,7 @@ TEXT: dict[str, str] = {
     "address differs": "地址不符",
     "data/archive/{0}.bin, original name {1}": "data/archive/{0}.bin，原文件名 {1}",
     "0xFF bytes, generated when flashing": "0xFF 字节，烧录时生成",
-    "chip {0}{1}{2}": "chip {0}{1}{2}",
+    "chip {0}{1}{2}": "芯片版本 {0}{1}{2}",
     "not set": "未设置",
     "Add entries": "添加条目",
     "Binary files (*.bin);;All files (*)": "二进制文件 (*.bin);;所有文件 (*)",
@@ -649,8 +658,8 @@ TEXT: dict[str, str] = {
     ),
     "Reset after": "烧录后复位",
     "— (standalone firmware)": "—（独立固件）",
-    "change via the ⋯ menu → Move to project…, or drag in the sidebar": (
-        "可通过 ⋯ 菜单 → 移到项目…，或在侧栏中拖动来修改"
+    "change via the … menu → Move to project…, or drag in the sidebar": (
+        "可通过 … 菜单 → 移到项目…，或在侧栏中拖动来修改"
     ),
     "What this firmware is, which board revision, why it exists…": "固件的用途、对应的硬件版本、保留原因…",
     "shown in grey below the name; saved when the field loses focus": "以灰色显示在名称下方；输入框失去焦点时保存",
@@ -737,13 +746,13 @@ TEXT: dict[str, str] = {
     "Export": "导出",
     "Firmware in this project": "此项目中的固件",
     "Standalone firmware": "独立固件",
-    "{0}; check the ones to put into the package. Tracking firmware is exported as fixed firmware with its current entries.": (
-        "{0}；勾选要放进包中的固件。跟随型固件按当前条目以固定型固件导出。"
+    "{0}: check the ones to include in the package. Tracking firmware is exported as fixed firmware with its current entries.": (
+        "{0}：勾选要放入包中的固件。跟随型固件按当前条目以固定型固件导出。"
     ),
     "Export project": "导出项目",
     "<b>{0}</b> cannot be exported now; every firmware in it must be exportable:{1}": "<b>{0}</b> 当前无法导出，其中的每个固件都必须可以导出：{1}",
     "Fix these first, or use Export… in a firmware menu to export only some.": "请先处理上述问题，或在固件菜单中使用“导出…”只导出部分固件。",
-    "Exports <b>{0}</b> with its groups and all {1} firmware, and every file they use, into one .embr package. Tracking firmware is exported as fixed firmware with its current entries.": "将 <b>{0}</b> 连同其分组、全部 {1} 个固件及其使用的所有文件导出为一个 .embr 包。跟随型固件按当前条目以固定型固件导出。",
+    "Exports <b>{0}</b> with its groups, its {1} firmware and every file they use into one .embr package. Tracking firmware is exported as fixed firmware with its current entries.": "将 <b>{0}</b> 连同其分组、{1} 个固件及其使用的所有文件导出为一个 .embr 包。跟随型固件按当前条目以固定型固件导出。",
     "Import .embr package": "导入 .embr 包",
     "<b>{0}</b> · exported {1} with Embr {2}, esptool {3}": "<b>{0}</b> · 导出于 {1}，Embr {2}，esptool {3}",
     "Project <b>{0}</b> with {1} firmware": "项目 <b>{0}</b>，含 {1} 个固件",
@@ -773,12 +782,13 @@ TEXT: dict[str, str] = {
     "Version written into the firmware (PROJECT_VER)": "固件中写入的版本号（PROJECT_VER）",
     "Origin": "来源",
     "Changes": "变化",
-    "Flashed": "烧录",
-    "Pinned": "固定",
+    "Flashed": "烧录次数",
+    "Pinned": "锁定",
     "Version name. Clear the field and confirm to restore the default name": (
         "版本名称。清空并确认即可恢复默认名称"
     ),
     "flash settings": "烧录参数",
+    "It is built for {0}, the current build for {1}.": "该版本的目标芯片为 {0}，当前构建为 {1}。",
     "Flashed to 1 board:": "已烧录到 1 台设备：",
     "Flashed to {0} boards:": "已烧录到 {0} 台设备：",
     "Back up this build…": "备份此构建…",
@@ -788,7 +798,7 @@ TEXT: dict[str, str] = {
     "{0} versions · {1} used only by them": "{0} 个版本 · 独占 {1}",
     "Automatic and CLI backups are kept up to the latest {0}; older ones are removed when a new version is created. Versions created by hand, pinned, renamed, with a note or flashed are never removed automatically.": (
         "自动备份和 CLI 备份最多保留最近 {0} 个，创建新版本时删除更早的。"
-        "手动创建、已固定、改过名称、有备注或烧录过的版本不会被自动删除。"
+        "手动创建、已锁定、改过名称、有备注或烧录过的版本不会被自动删除。"
     ),
     "Clean versions…": "清理版本…",
     "Clean versions": "清理版本",
@@ -802,11 +812,12 @@ TEXT: dict[str, str] = {
     "1 version, {0} freed": "1 个版本，可回收 {0}",
     "{0} versions, {1} freed": "{0} 个版本，可回收 {1}",
     "1 pinned version is kept; unpin it first to remove it.": (
-        "1 个已固定的版本不会删除，取消固定后才能删除。"
+        "1 个已锁定的版本不会删除，取消锁定后才能删除。"
     ),
     "{0} pinned versions are kept; unpin them first to remove them.": (
-        "{0} 个已固定的版本不会删除，取消固定后才能删除。"
+        "{0} 个已锁定的版本不会删除，取消锁定后才能删除。"
     ),
+    "Remove versions": "删除版本",
     "Remove 1 version": "删除 1 个版本",
     "Remove {0} versions": "删除 {0} 个版本",
     "Automatic backups kept per firmware": "每个固件保留的自动备份数",
@@ -822,8 +833,8 @@ TEXT: dict[str, str] = {
         "此次备份复用的文件已被另一个 Embr 进程删除，请重新备份。"
     ),
     "Save as firmware…": "另存为固件…",
-    "Pin": "固定",
-    "Unpin": "取消固定",
+    "Pin": "锁定",
+    "Unpin": "取消锁定",
     "Save as firmware": "另存为固件",
     "Save ELF as…": "ELF 另存为…",
     "Auto": "自动",
@@ -839,7 +850,7 @@ TEXT: dict[str, str] = {
         "用于解析崩溃回溯；每个版本会多占一个 ELF 的大小（通常几 MB）。"
     ),
     "A new archived firmware is created next to <b>{0}</b> with the files of this version. A duplicate name gets a numeric suffix.": (
-        "将在 <b>{0}</b> 旁新建一个归档固件，使用此版本的文件。名称重复时自动加数字后缀。"
+        "将在 <b>{0}</b> 旁新建一个归档型固件，使用此版本的文件。名称重复时自动加数字后缀。"
     ),
     "Save": "保存",
     "Delete version": "删除版本",

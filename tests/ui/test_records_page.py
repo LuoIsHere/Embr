@@ -105,4 +105,4 @@ def test_a_record_from_the_command_line_has_a_cli_tag(window: EmbrWindow) -> Non
     def tags(row: QWidget) -> list[str]:
         return [w.text() for w in row.findChildren(QLabel) if w.property("tag")]
 
-    assert (tags(newest), tags(oldest)) == ([CLI_TAG, "ok"], ["ok"])
+    assert (tags(newest), tags(oldest)) == ([CLI_TAG, "Done"], ["Done"])

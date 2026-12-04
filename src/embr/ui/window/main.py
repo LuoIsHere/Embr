@@ -123,10 +123,10 @@ class EmbrWindow(FrameWindow):
         empty.setContentsMargins(16, 16, 16, 16)
         empty.setSpacing(12)
         self.empty_icon = IconLabel(32)
-        hint = label(
-            tr(f"Create a firmware or a project with {PLUS} New in the sidebar."), tone="3"
-        )
+        hint = self.empty_hint = label("", tone="3", wrap=True)
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_hint(True)
+        self.sidebar_toggled.connect(self._empty_hint)
         empty.addStretch(1)  # above the middle: a third of the room above, two below
         empty.addWidget(self.empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
         empty.addWidget(hint)
@@ -567,6 +567,14 @@ class EmbrWindow(FrameWindow):
         self.header.hide()
         self.pages.setCurrentWidget(self.empty_view)
         return
+
+    def _empty_hint(self, sidebar_shown: bool) -> None:
+        """The empty page points at New in the sidebar, or first at the sidebar itself."""
+        self.empty_hint.setText(
+            tr(f"Create a firmware or a project with {PLUS} New in the sidebar.")
+            if sidebar_shown
+            else tr("Show the sidebar (Ctrl+B) to create a firmware or a project.")
+        )
 
     def _refresh_header(self) -> None:
         """The header of the shown page alone; the page keeps what it shows (and _shown, the

@@ -1,9 +1,10 @@
 """The window's minimum and first size follow the screen's free area; a restored geometry
-larger than the screen shrinks to fit."""
+larger than the screen shrinks to fit; a narrow window folds the sidebar away."""
 
 from PySide6.QtCore import QRect, QSize
+from PySide6.QtWidgets import QApplication
 
-from embr.ui.frame import CONTENT_MIN, PREFERRED_MIN, fit_inside, min_size
+from embr.ui.frame import AUTO_HIDE_WIDTH, CONTENT_MIN, PREFERRED_MIN, fit_inside, min_size
 from embr.ui.window import EmbrWindow
 
 
@@ -41,3 +42,17 @@ def test_first_start_is_centred_within_the_screen(window: EmbrWindow) -> None:
     frame = window.geometry()
     assert frame.height() <= area.height()
     assert abs(frame.center().y() - area.center().y()) <= 1
+
+
+def test_a_window_narrower_than_the_limit_starts_with_the_sidebar_folded(
+    window: EmbrWindow,
+) -> None:
+    """The size is set before the window is shown: its resize event comes while the window
+    is being shown, when no widget counts as visible yet."""
+    window.resize(AUTO_HIDE_WIDTH - 100, 700)
+    window.show()
+    QApplication.processEvents()
+    assert window.sidebar.isHidden()
+    window.resize(AUTO_HIDE_WIDTH + 100, 700)
+    QApplication.processEvents()
+    assert window.sidebar_visible

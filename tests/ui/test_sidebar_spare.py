@@ -13,7 +13,7 @@ from embr.ui.window import EmbrWindow
 
 
 def _shown(window: EmbrWindow, height: int) -> FirmwareTree:
-    window.resize(1100, height)
+    window.resize(1280, height)
     window.show()
     window.changed()
     QApplication.processEvents()
@@ -61,7 +61,7 @@ def test_the_spare_row_follows_the_window_height(window: EmbrWindow) -> None:
     tree = _shown(window, 600)
     before = _spare(tree).sizeHint(0).height()
 
-    window.resize(1100, 800)
+    window.resize(1280, 800)
     QApplication.processEvents()
     assert _spare(tree).sizeHint(0).height() > before
     assert tree.visualItemRect(_spare(tree)).bottom() + 1 == tree.viewport().height()

@@ -29,7 +29,7 @@ from embr.core.firmware.import_pio import PioBuild, PioBuildError, built_envs_be
 from embr.i18n import tr
 from embr.ui.adapters.jobs import MainThreadDispatcher
 from embr.ui.dialogs.base import Dialog, Placement, PlacementFields
-from embr.ui.widgets import browse_row, button, label, limit_name
+from embr.ui.widgets import WrapCheckBox, browse_row, button, label, limit_name
 
 # ---- IDF import, archive, merge, erase, read flash, board records ---------------------
 
@@ -84,6 +84,10 @@ def import_idf(
     )
     found: list[IdfBuild] = []
 
+    def settle() -> None:
+        preview.setVisible(bool(preview.text()))  # an empty line would leave a gap
+        dialog.fit()
+
     def refresh() -> None:
         found.clear()
         below.clear()
@@ -93,7 +97,7 @@ def import_idf(
         text = folder.text().strip()
         if not text:
             preview.setText("")
-            dialog.fit()
+            settle()
             return
         try:
             build = library.preview_idf(Path(text))
@@ -110,7 +114,7 @@ def import_idf(
                     )
                 )
                 use_build.show()
-            dialog.fit()
+            settle()
             return
         tracked = library.tracking_firmware_for(build.build_dir)
         if tracked is not None:
@@ -122,7 +126,7 @@ def import_idf(
                 )
             )
             show_existing.show()
-            dialog.fit()
+            settle()
             return
         found.append(build)
         files = ", ".join(f"{f.name} @ 0x{f.address:X}" for f in build.files)
@@ -134,7 +138,7 @@ def import_idf(
             )
         )
         name.setPlaceholderText(default_firmware_name(build))
-        dialog.fit()
+        settle()
 
     def use_below() -> None:
         if below:
@@ -162,6 +166,8 @@ def import_idf(
     if build_dir is not None:
         folder.setText(str(build_dir))
         refresh()
+    else:
+        settle()
     dialog.check = lambda: bool(found)
     accepted = dialog.exec() == QDialog.DialogCode.Accepted
     if chosen:
@@ -210,7 +216,15 @@ def import_pio(
     envs_layout = QVBoxLayout(envs_box)
     envs_layout.setContentsMargins(0, 0, 0, 0)
     envs_layout.setSpacing(2)
-    dialog.field(tr("Envs (each checked env becomes a firmware named after it)"), envs_box)
+    envs_field = QWidget()  # caption and list, shown once there are envs
+    envs_column = QVBoxLayout(envs_field)
+    envs_column.setContentsMargins(0, 0, 0, 0)
+    envs_column.setSpacing(4)
+    envs_column.addWidget(
+        label(tr("Envs (each checked env becomes a firmware named after it)"), tone="3")
+    )
+    envs_column.addWidget(envs_box)
+    dialog.body.addWidget(envs_field)
     placement = PlacementFields(dialog, library, project_id, device)
     dialog.text(
         tr(
@@ -227,6 +241,11 @@ def import_pio(
     existing: list[str] = []
     chosen: list[str] = []
     generation = [0]
+
+    def settle() -> None:
+        status.setVisible(bool(status.text()))  # empty parts would leave gaps
+        envs_field.setVisible(bool(boxes))
+        dialog.fit()
 
     def usable_checked() -> bool:
         return any(b.isChecked() and b.isEnabled() for b, _ in boxes)
@@ -252,7 +271,7 @@ def import_pio(
         if not text:
             status.setText("")
             sync_ok()
-            dialog.fit()
+            settle()
             return
         path = Path(text)
         built = built_envs_below(path)
@@ -268,11 +287,11 @@ def import_pio(
             use_env.setText(tr(f"Use {built[0].env}"))
             use_env.show()
             sync_ok()
-            dialog.fit()
+            settle()
             return
         status.setText(tr("Reading the PlatformIO project…"))
         sync_ok()
-        dialog.fit()
+        settle()
         followers = library.pio_followers()  # the firmware files are read here, not in work()
 
         def work() -> None:
@@ -290,7 +309,7 @@ def import_pio(
             return
         if isinstance(result, str):
             status.setText(f"<b>{html.escape(tr(result))}</b>")
-            dialog.fit()
+            settle()
             return
         found.append(result)
         lines = [tr(f"Project {html.escape(str(result.picked.project_root))}")]
@@ -302,7 +321,7 @@ def import_pio(
                 )
             )
         for choice in result.envs:
-            box = QCheckBox(_env_text(choice.name, choice.board, choice.build))
+            box = WrapCheckBox(_env_text(choice.name, choice.board, choice.build))
             picked = choice.name == result.picked.env
             usable = choice.built and choice.tracked_by is None and choice.build is not None
             box.setEnabled(usable)
@@ -324,7 +343,7 @@ def import_pio(
             boxes.append((box, choice.name))
         status.setText("<br>".join(lines))
         sync_ok()
-        dialog.fit()
+        settle()
         QTimer.singleShot(0, dialog.fit)  # the new check boxes are laid out on the next pass
 
     def use_below() -> None:
@@ -352,6 +371,8 @@ def import_pio(
     if build_dir is not None:
         folder.setText(str(build_dir))
         refresh()
+    else:
+        settle()
     sync_ok()
     dialog.check = lambda: bool(found) and usable_checked()
     accepted = dialog.exec() == QDialog.DialogCode.Accepted

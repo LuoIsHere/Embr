@@ -1,11 +1,15 @@
 """Small building blocks styled by theme.style_sheet() through dynamic properties."""
 
 import html
+import math
 from collections.abc import Callable
 
 from PySide6.QtCore import (
+    QAbstractAnimation,
     QEasingCurve,
     QEvent,
+    QPoint,
+    QRect,
     QRectF,
     QSize,
     Qt,
@@ -20,6 +24,7 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPalette,
     QResizeEvent,
     QValidator,
 )
@@ -27,6 +32,8 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
     QButtonGroup,
+    QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -34,8 +41,13 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QStyleOptionComboBox,
+    QStylePainter,
     QTableWidget,
     QToolTip,
     QVBoxLayout,
@@ -368,6 +380,8 @@ class Switch(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
+        if not self.isEnabled():  # off as well as on: a disabled switch looks unavailable
+            painter.setOpacity(0.5)
         track = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         on = QColor(self._on if self.isEnabled() else self._dim)
         off = QColor(self._off)
@@ -564,13 +578,14 @@ class ProgressLine(QWidget):
             painter.setBrush(QColor(self._colors["track"]))
             painter.drawRoundedRect(whole, radius, radius)
         painter.setBrush(QColor(self._colors.get(self._result, self._colors["fill"])))
-        if self._busy:
+        sweeping = self._sweep.state() == QAbstractAnimation.State.Running
+        if self._busy and sweeping:  # animations off: the track alone
             width = whole.width() * 0.3
-            trip = 1 - abs(1 - 2 * self._phase) if self._sweep.state() else 0.0  # there, back
+            trip = 1 - abs(1 - 2 * self._phase)  # there and back
             eased = QEasingCurve(motion.IN_OUT).valueForProgress(trip)
             x = (whole.width() - width) * eased
             painter.drawRoundedRect(QRectF(x, 0, width, whole.height()), radius, radius)
-        elif not self._idle and self._shown > 0:
+        elif not self._busy and not self._idle and self._shown > 0:
             width = whole.width() * self._shown / 100
             painter.drawRoundedRect(QRectF(0, 0, width, whole.height()), radius, radius)
         painter.end()
@@ -671,3 +686,106 @@ class Segmented(QWidget):
             painter.setBrush(QColor(thumb))
             painter.drawRoundedRect(self._thumb, 6, 6)
         painter.end()
+
+
+class WrapCheckBox(QCheckBox):
+    """A check box whose text wraps onto more lines in a narrow column: QCheckBox draws its
+    text on one line and cuts it off. The box stays beside the first line; a click anywhere
+    on the text toggles it, as on a QCheckBox."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        # QCheckBox's own policy is fixed in height, which keeps it on one line
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def _indent(self) -> int:
+        """Where the text starts: the box and the style sheet's spacing."""
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        style = self.style()
+        box = style.pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth, option, self)
+        return box + style.pixelMetric(QStyle.PixelMetric.PM_CheckBoxLabelSpacing, option, self)
+
+    def _text_height(self, width: int) -> int:
+        area = QRect(0, 0, max(width - self._indent(), 1), 100_000)
+        flags = Qt.TextFlag.TextWordWrap
+        return self.fontMetrics().boundingRect(area, flags, self.text()).height()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return max(self._text_height(width), super().sizeHint().height())
+
+    def sizeHint(self) -> QSize:
+        width = self._indent() + self.fontMetrics().horizontalAdvance(self.text()) + 1
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        longest = max(
+            (self.fontMetrics().horizontalAdvance(w) for w in self.text().split()), default=0
+        )
+        width = self._indent() + longest + 1
+        return QSize(width, super().minimumSizeHint().height())
+
+    def hitButton(self, pos: QPoint) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QStylePainter(self)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        style = self.style()
+        side = style.pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth, option, self)
+        line = self.fontMetrics().height()
+        option.rect = QRect(0, max((line - side) // 2, 0), side, side)
+        painter.drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorCheckBox, option)
+        indent = self._indent()
+        area = QRect(indent, 0, self.width() - indent, self.height())
+        flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap
+        painter.drawItemText(
+            area,
+            int(flags),
+            self.palette(),
+            self.isEnabled(),
+            self.text(),
+            QPalette.ColorRole.WindowText,
+        )
+
+
+class ElidedComboBox(QComboBox):
+    """A combo box whose shown text ends in "..." when the box is too narrow for it (with a
+    style sheet, Qt cuts it off instead); the list shows every item whole."""
+
+    def shown_text(self) -> str:
+        """The current text as it fits the box's text field."""
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        field = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox,
+            option,
+            QStyle.SubControl.SC_ComboBoxEditField,
+            self,
+        )
+        return self.fontMetrics().elidedText(
+            option.currentText, Qt.TextElideMode.ElideRight, field.width()
+        )
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        option.currentText = self.shown_text()
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
+
+
+def show_lines(edit: QPlainTextEdit, lines: int) -> None:
+    """Make `edit` exactly `lines` lines of its text tall, measured once the style sheet has
+    set its font, padding and border (more lines scroll)."""
+    edit.ensurePolished()
+    margins = edit.contentsMargins()  # border and padding
+    text = lines * edit.fontMetrics().lineSpacing() + 2 * edit.document().documentMargin()
+    edit.setFixedHeight(math.ceil(text) + margins.top() + margins.bottom())

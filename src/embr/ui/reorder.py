@@ -133,6 +133,8 @@ class Colors:
     edge: str
     selected: str
     """A selected row (the tree's own selection colour), for rows grabbed off screen."""
+    selected_inactive: str = ""
+    """The same while the window is not active ("": as `selected`)."""
 
 
 class Overlay(QWidget):
@@ -169,9 +171,9 @@ class Overlay(QWidget):
 
     @property
     def region(self) -> tuple[int, int]:
-        top = self.spans[0].top
-        last = self.spans[-1]
-        return top, last.top + last.height
+        """Content y range the blocks start in (blocks are drawn in the order of `spans`, a
+        later one over an earlier one)."""
+        return min(b.top for b in self.spans), max(b.top + b.height for b in self.spans)
 
     def target(self, key: str) -> float:
         return self._slides[key].target
@@ -223,7 +225,9 @@ class Overlay(QWidget):
         if lifted is not None:
             picture = self._pictures[lifted]
             y = round(self.dragged_top) + offset
-            box = QRectF(1.5, y + 0.5, self.width() - 3, picture.height() - 1)
+            # the picture is at the screen's pixel ratio: height() counts device pixels
+            height = picture.deviceIndependentSize().height()
+            box = QRectF(1.5, y + 0.5, self.width() - 3, height - 1)
             painter.setPen(QPen(QColor(self._colors.edge), 1))
             painter.setBrush(QColor(self._colors.lifted))
             painter.drawRoundedRect(box, 5, 5)

@@ -3,7 +3,6 @@
 import html
 
 from PySide6.QtWidgets import (
-    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -21,6 +20,7 @@ from embr.ui import dialogs
 from embr.ui.owner import Owner
 from embr.ui.theme import FORM_WIDTH
 from embr.ui.widgets import (
+    ElidedComboBox,
     button,
     clear_layout,
     field_caption,
@@ -116,9 +116,9 @@ class ProjectView(QScrollArea):
         box = QWidget()
         row = QHBoxLayout(box)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(widget)
+        row.addWidget(widget, 1)  # up to its maximum width; the stretch takes the rest
         row.addWidget(label(note, tone="3"))
-        row.addStretch(1)
+        row.addStretch(0)
         return box
 
     def _defaults(self, project: Project) -> QWidget:
@@ -128,10 +128,10 @@ class ProjectView(QScrollArea):
         column.setSpacing(4)
         row = QHBoxLayout()
         row.setSpacing(8)
-        before = QComboBox()
+        before = ElidedComboBox()
         before.addItems(list(BEFORE_MODES))
         before.setCurrentText(project.defaults.before)
-        after = QComboBox()
+        after = ElidedComboBox()
         after.addItems(list(AFTER_MODES))
         after.setCurrentText(project.defaults.after)
 
@@ -141,7 +141,7 @@ class ProjectView(QScrollArea):
 
         before.activated.connect(save)
         after.activated.connect(save)
-        for caption, widget in (("before", before), ("after", after)):
+        for caption, widget in ((tr("Reset before"), before), (tr("Reset after"), after)):
             row.addWidget(label(caption, tone="2"))
             row.addWidget(widget)
         row.addStretch(1)
@@ -291,16 +291,23 @@ class ProjectView(QScrollArea):
             return
         count = len(self._owner.library.project_firmware(project.id))
         shown = html.escape(project.name)
-        accepted, delete_all = dialogs.confirm(
-            self,
-            tr("Delete project"),
-            [
-                tr(f"Delete <b>{shown}</b>? By default its {count} firmware become standalone."),
-                tr(dialogs.ARCHIVE_KEPT),
-            ],
-            tr("Delete project"),
-            checkbox=tr("Also delete all firmware in this project"),
-        )
+        if count == 0:  # nothing to keep or delete with it
+            accepted, delete_all = dialogs.confirm(
+                self, tr("Delete project"), [tr(f"Delete <b>{shown}</b>?")], tr("Delete project")
+            )
+        else:
+            accepted, delete_all = dialogs.confirm(
+                self,
+                tr("Delete project"),
+                [
+                    tr(
+                        f"Delete <b>{shown}</b>? By default its {count} firmware become standalone."
+                    ),
+                    tr(dialogs.ARCHIVE_KEPT),
+                ],
+                tr("Delete project"),
+                checkbox=tr("Also delete all firmware in this project"),
+            )
         if not accepted:
             return
         self._owner.library.delete_project(project.id, delete_firmware=delete_all)

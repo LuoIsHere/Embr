@@ -21,6 +21,7 @@ datas = [
     (str(build_file), "embr/resources"),
     ("src/embr/resources/esptool.cfg", "embr/resources"),
     ("src/embr/resources/logo/*.svg", "embr/resources/logo"),
+    ("src/embr/resources/icons/*.svg", "embr/resources/icons"),  # style sheet images
     ("src/embr/resources/fonts/*", "embr/resources/fonts"),  # HarmonyOS Sans + license
 ]
 datas += collect_data_files("esptool")  # stub flasher images

@@ -55,8 +55,8 @@ from embr.core.firmware.model import Source
 from embr.i18n import N_, tr
 from embr.ui import icons, motion, reorder
 from embr.ui.reorder import EDGE, SCROLL_STEP, Block, Colors, Overlay
-from embr.ui.theme import LIGHT, Palette, caption_font
-from embr.ui.widgets import IconLabel, button, elided, label, set_prop, tag
+from embr.ui.theme import LIGHT, R_LG, Palette, caption_font
+from embr.ui.widgets import IconLabel, button, elided, label, plain_tooltip, set_prop, tag
 
 MIME = "application/x-embr-firmware"
 PLUS = chr(0xFF0B)
@@ -111,6 +111,14 @@ STANDALONE = "\x00standalone"
 """_Sort.section of the standalone list (not a group name: those cannot hold a NUL)."""
 
 
+def _tip(row: QWidget, text: str, *labels: QLabel) -> None:
+    """The row's tooltip, also on its elided labels: they cover the row and would show their
+    own (their full text) instead."""
+    row.setToolTip(plain_tooltip(text))
+    for each in labels:
+        each.setToolTip(plain_tooltip(text))
+
+
 def chip_name(chip: str | None) -> str:
     return "" if chip is None else chipinfo.display_name(chip)
 
@@ -118,9 +126,12 @@ def chip_name(chip: str | None) -> str:
 def chips_text(mcus: tuple[str, ...]) -> str:
     """Sidebar: the MCU label, "multi" for a firmware holding files for several MCUs."""
     if len(mcus) > 1:
-        return "multi"
+        return tr(MULTI)
     return mcus[0] if mcus else ""
 
+
+MULTI = N_("multi")
+NO_MATCHES = N_("(no matches)")
 
 INDENT = 14
 """Tree: indent of groups (and of firmware, whose names line up with group names)."""
@@ -504,8 +515,8 @@ class FirmwareTree(QTreeWidget):
 
     def slide_from(self, before: dict[str, tuple[int, int, int]]) -> None:
         """The rows were rebuilt in a new order: each row shown slides from where it was
-        (`before`, from row_places()) to its new place. Rows new to the list appear when the
-        slide ends."""
+        (`before`, from row_places()) to its new place. Rows new to the list (unfolded) stay
+        in their place under the others, which slide off them."""
         self._end_slide()
         length = motion.duration(motion.BASE)
         if length <= 0 or not before or not self.isVisible():
@@ -519,7 +530,12 @@ class FirmwareTree(QTreeWidget):
             length = motion.duration(motion.SLOW)
         scroll = self.verticalScrollBar().value()
         bottom = scroll + self.viewport().height()
-        spans = sorted(
+        new = [
+            Block(key, index, 1, top, height)
+            for key, (index, top, height) in after.items()
+            if key not in before
+        ]
+        spans = new + sorted(
             (Block(key, after[key][0], 1, before[key][1], after[key][2]) for key in common),
             key=lambda block: block.top,
         )
@@ -527,11 +543,20 @@ class FirmwareTree(QTreeWidget):
         for block in spans:
             new_top = after[block.key][1]
             shown = any(y < bottom and y + block.height > scroll for y in (block.top, new_top))
-            pictures[block.key] = (
-                self._picture(Block(block.key, block.first, 1, new_top, block.height))
-                if shown
-                else QPixmap()
-            )
+            if not shown:
+                pictures[block.key] = QPixmap()
+                continue
+            # rendered, not grabbed: the rows were just built and the view has not placed
+            # their widgets yet. On the sidebar's background, so a row sliding over an
+            # unfolded one hides it.
+            row = self._picture(Block(block.key, block.first, 1, new_top, block.height), live=False)
+            solid = QPixmap(row.size())
+            solid.setDevicePixelRatio(row.devicePixelRatio())
+            solid.fill(QColor(self.colors.background))
+            painter = QPainter(solid)
+            painter.drawPixmap(0, 0, row)
+            painter.end()
+            pictures[block.key] = solid
         overlay = Overlay(
             self.viewport(),
             spans,
@@ -540,7 +565,7 @@ class FirmwareTree(QTreeWidget):
             self.colors,
             ms=length,
         )
-        overlay.place({key: after[key][1] for key in common})
+        overlay.place({key: after[key][1] for key in after})
         self._sliding = overlay
         QTimer.singleShot(length + 30, lambda: self._end_slide(overlay))
 
@@ -659,7 +684,11 @@ class FirmwareTree(QTreeWidget):
                 self.clearSelection()
                 self.setCurrentIndex(QModelIndex())
             else:
+                # put back without scrolling to it (the list would jump under the mouse)
+                kept = self.verticalScrollBar().value()
                 self.setCurrentItem(self._current)
+                self.verticalScrollBar().setValue(kept)
+                scroll = kept
         pictures = {b.key: self._picture(b) for b in spans}
         overlay = Overlay(
             self.viewport(), spans, pictures, self.verticalScrollBar().value, self.colors
@@ -675,7 +704,7 @@ class FirmwareTree(QTreeWidget):
         self.grabKeyboard()
         self._scroller.start()
 
-    def _picture(self, block: Block) -> QPixmap:
+    def _picture(self, block: Block, *, live: bool = True) -> QPixmap:
         """The block's rows as shown: grabbed from the viewport when on screen (with the
         selection), from the row widgets otherwise. At the screen's pixel ratio: a picture of
         logical size would be drawn scaled up, blurred, on a scaled display."""
@@ -694,15 +723,21 @@ class FirmwareTree(QTreeWidget):
             height = self.indexRowSizeHint(self.indexFromItem(item))
             rect = self.visualItemRect(item)
             widget = self.itemWidget(item, 0)
-            if screen.contains(rect) and rect.height() == height:
+            if live and screen.contains(rect) and rect.height() == height:
                 painter.drawPixmap(0, y, self.viewport().grab(rect))
             else:
                 if item.isSelected():  # the view paints the selection, not the row widget
                     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(self.colors.selected))
-                    painter.drawRoundedRect(QRectF(0, y, width, height), 5, 5)
+                    color = self.colors.selected
+                    if not self.window().isActiveWindow() and self.colors.selected_inactive:
+                        color = self.colors.selected_inactive
+                    painter.setBrush(QColor(color))
+                    painter.drawRoundedRect(QRectF(0, y, width, height), R_LG, R_LG)
                 widget.resize(width, height)
+                layout = widget.layout()
+                if layout is not None:  # rows just built are laid out only on the next pass
+                    layout.activate()
                 # the children only: the row has no background of its own, and grab() would
                 # fill one in (the window colour) over the selection painted above
                 widget.render(painter, QPoint(0, y), QRegion(), QWidget.RenderFlag.DrawChildren)
@@ -864,7 +899,7 @@ class Sidebar(QWidget):
         self.setObjectName("sidebar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(tr("Search projects and firmware"))
+        self.search.setPlaceholderText(tr("Search"))
         self.search.setProperty("kind", "search")
         self.search.setClearButtonEnabled(True)
         self._search_icon = QAction(self.search)
@@ -941,7 +976,7 @@ class Sidebar(QWidget):
         self._search_icon.setIcon(icons.icon("search", p.fg_3, 14))
         self._paint_sort()
         self.new_button.setIcon(icons.icon("plus", p.fg_2, 14, hover_color=p.fg))
-        self.tree.colors = Colors(p.chrome, p.raised, p.line_strong, p.accent_soft)
+        self.tree.colors = Colors(p.chrome, p.raised, p.line_strong, p.accent_soft, p.sel_inactive)
         self._built = None
 
     def _caret(self, folded: bool) -> QIcon:
@@ -1022,6 +1057,8 @@ class Sidebar(QWidget):
         self._slide_next = False
         self.tree.clear()
         self._header(tr("PROJECTS"))
+        if query and not data.projects:
+            self._placeholder(tr(NO_MATCHES), INDENT)
         for project in data.projects:
             key = f"p:{project.id}"
             folded = key in self._folded
@@ -1030,7 +1067,7 @@ class Sidebar(QWidget):
             name.setProperty("strong", "1")
             row.text.addWidget(name)
             row.meta.addWidget(label(str(project.firmware_count), tone="3"))
-            row.setToolTip(project.notes or project.name)
+            _tip(row, project.notes or project.name, name)
             item = self._add(row, Node("project", project.id, drop="project"), PROJECT_ROW)
             if selected == ("project", project.id):
                 self.tree.setCurrentItem(item)
@@ -1055,7 +1092,9 @@ class Sidebar(QWidget):
         self._header(tr("STANDALONE FIRMWARE"), Node("header", drop="standalone"))
         if not data.standalone:
             self._placeholder(
-                tr("(none — drop firmware here to detach it from its project)"),
+                tr(NO_MATCHES)
+                if query  # a search left them out; there may be some
+                else tr("(none — drop firmware here to detach it from its project)"),
                 INDENT,
                 Node("placeholder", drop="standalone"),
             )
@@ -1153,10 +1192,10 @@ class Sidebar(QWidget):
             row.meta.addWidget(Flashing(tr("flashing"), p.accent))
         if fw.mcus:
             row.add_optional(label(chips_text(fw.mcus), tone="3"), 1)  # hidden before the tag
-        tip = origin_text or fw.name
-        row.setToolTip(
-            tip if reason is None else tr(f"{tip}\nNot for the identified board: {tr(reason)}")
-        )
+        tip = f"{fw.name}\n{origin_text}" if origin_text else fw.name
+        if reason is not None:
+            tip = tr("{0}\nNot for the identified board: {1}").format(tip, tr(reason))
+        _tip(row, tip, name, origin)
         if dim:
             for text in row.findChildren(QLabel):
                 text.setProperty("dim", "1")

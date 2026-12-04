@@ -169,7 +169,7 @@ class Appearance:
         if effective(choice, QLocale.system().uiLanguages()) == current():
             return
         dialog = dialogs.Dialog(self._window, tr("Language"), tr("Restart"), danger=False)
-        dialog.cancel.setText(tr("OK"))
+        dialog.cancel.setText(tr("Later"))
         dialog.text(tr("The new language is used after Embr restarts."))
         busy = dialog.text(
             tr("A job is running: the choice is saved; Restart becomes available when it ends.")

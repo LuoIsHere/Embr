@@ -1,9 +1,8 @@
 """The About dialog."""
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QLabel,
     QWidget,
 )
 
@@ -28,13 +27,11 @@ def about(parent: QWidget, esptool_version: str) -> None:
     dialog.text(tr(f"Build time: {when}"))
     for url in (REPOSITORY, RELEASES):
         anchor = f'<a href="{url}">{url.removeprefix("https://")}</a>'
-        link = QLabel(
+        link = dialog.text(  # the tone of the lines above
             tr(f"Repository: {anchor}") if url == REPOSITORY else tr(f"Releases: {anchor}")
         )
-        link.setTextFormat(Qt.TextFormat.RichText)
         link.setOpenExternalLinks(False)
         link.linkActivated.connect(_open_url)
-        dialog.body.addWidget(link)
     dialog.text(
         tr(
             "Interface font: HarmonyOS Sans (Copyright 2021 Huawei Device Co., Ltd.), used "

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from embr.core.firmware.model import Firmware
 from embr.core.history import FlashRecord, RecordResult
-from embr.i18n import tr
+from embr.i18n import N_, tr
 from embr.ui import icons
 from embr.ui.connection import CONNECTION_LABELS
 from embr.ui.owner import Owner
@@ -40,6 +40,15 @@ PAGE = 50
 """Records shown at first, and added by each click on the button below them."""
 
 
+RESULT_TEXT = {
+    RecordResult.OK: N_("Done"),
+    RecordResult.REFUSED: N_("Refused"),
+    RecordResult.FAILED: N_("Failed"),
+    RecordResult.CANCELLED: N_("Cancelled"),
+}
+"""How a job ended, shown on the progress line and on each record."""
+
+
 class RecordsTab(QWidget):
     def __init__(self, owner: Owner) -> None:
         super().__init__()
@@ -63,6 +72,7 @@ class RecordsTab(QWidget):
                 "CLI records: YYYY-MM-DD.cli.log)."
             ),
             tone="3",
+            wrap=True,
         )
         small(hint)
         layout.addWidget(hint)
@@ -162,7 +172,7 @@ class RecordsTab(QWidget):
         grid.addLayout(middle, 1)
         if record.origin == "cli":
             grid.addWidget(tag(CLI_TAG, "gray"))
-        grid.addWidget(tag(record.result.value, "gray"))
+        grid.addWidget(tag(tr(RESULT_TEXT[record.result]), "gray"))
         return row
 
 
@@ -178,7 +188,7 @@ class RecordRow(ClickRow):
 
 def _summary(record: FlashRecord) -> str:
     if record.result == RecordResult.REFUSED and record.refuse_reason:
-        return record.refuse_reason
+        return tr(record.refuse_reason)
     seconds = record.duration_ms / 1000
     written = sum(1 for e in record.entries if not e.skipped)
     skipped = len(record.entries) - written

@@ -9,7 +9,6 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -23,7 +22,7 @@ from embr.app.library import Library
 from embr.i18n import tr
 from embr.ui import effects, motion
 from embr.ui.theme import LIGHT
-from embr.ui.widgets import button, label, limit_name
+from embr.ui.widgets import ElidedComboBox, WrapCheckBox, button, label, limit_name
 
 
 class Dialog(QDialog):
@@ -142,7 +141,7 @@ def confirm(
     dialog = Dialog(parent, title, ok, danger=danger)
     for line in lines:
         dialog.text(line)
-    box = QCheckBox(checkbox) if checkbox else None
+    box = WrapCheckBox(checkbox) if checkbox else None
     if box is not None:
         dialog.body.addWidget(box)
     accepted = dialog.exec() == QDialog.DialogCode.Accepted
@@ -162,7 +161,7 @@ def internal_error(parent: QWidget, crash_log: str) -> bool:
     """An exception no code handled (shown once per run). True: open the log folder."""
     dialog = Dialog(parent, tr("Unexpected error"), tr("Open log folder"), danger=False)
     dialog.cancel.setText(tr("Close"))
-    dialog.text(tr("Embr ran into an unexpected error; the action may not have finished."))
+    dialog.text(tr("An unexpected error occurred; the operation may not have completed."))
     dialog.text(tr(f"Details were written to logs/{html.escape(crash_log)}."))
     return dialog.exec() == QDialog.DialogCode.Accepted
 
@@ -172,7 +171,7 @@ def ask_choice(
 ) -> int | None:
     """Index of the chosen item, or None when cancelled."""
     dialog = Dialog(parent, title, ok, danger=False)
-    combo = QComboBox()
+    combo = ElidedComboBox()
     combo.addItems(choices)
     dialog.field(caption, combo)
     combo.setFocus()
@@ -220,14 +219,24 @@ class PlacementFields:
         self, dialog: Dialog, library: Library, project_id: str | None, device: str
     ) -> None:
         self._library = library
-        self.project = QComboBox()
+        # long names end in "..." instead of widening the dialog (the lists show them whole)
+        self.project = ElidedComboBox()
         for project in library.tree().projects:
             self.project.addItem(project.name, project.id)
         self.project.addItem(tr("Standalone (no project)"), None)
         index = self.project.findData(project_id)
         self.project.setCurrentIndex(index if index >= 0 else self.project.count() - 1)
-        self.group = QComboBox()
-        dialog.row((tr("Place in"), self.project), (tr("Group"), self.group))
+        self.group = ElidedComboBox()
+        for combo in (self.project, self.group):
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(8)
+        line = dialog.row((tr("Place in"), self.project), (tr("Group"), self.group))
+        row = line.layout()
+        if isinstance(row, QHBoxLayout):  # the project name is usually the longer one
+            row.setStretch(0, 3)
+            row.setStretch(1, 2)
         self.project.currentIndexChanged.connect(self._sync)
         self._sync()
         if device:

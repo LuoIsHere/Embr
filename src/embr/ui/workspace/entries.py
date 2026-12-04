@@ -47,6 +47,7 @@ from embr.ui.adapters import settings as ui_settings
 from embr.ui.owner import Owner
 from embr.ui.sidebar import PLUS
 from embr.ui.widgets import (
+    ElidedComboBox,
     ElidedLabel,
     button,
     elided,
@@ -186,7 +187,7 @@ class EntriesTab(QWidget):
         row_layout.addWidget(self.add_button)
         self.from_build = small(label(tr("Entries come from the build folder"), tone="3"))
         self.from_build.setToolTip(
-            tr("To add files, archive this version (⋯ menu) or create a fixed firmware")
+            tr("To add files, archive this version (… menu) or create a fixed firmware")
         )
         row_layout.addWidget(self.from_build)
         row_layout.addStretch(1)
@@ -325,8 +326,7 @@ class EntriesTab(QWidget):
         if self._firmware is None:
             return
         header = self.table.horizontalHeader()
-        widest = tr(f"auto ({MCU_WIDEST})")
-        mcu = self.table.fontMetrics().horizontalAdvance(widest) + 34  # frame, arrow
+        mcu = self._mcu_width()
         low, high = NAME_WIDTH  # the name's own width within these (not a dragged width)
         name = min(max(self._name_width(), low), high)
         widths = {0: 28, 1: ADDRESS_PX + self._widest_tags(), 2: mcu, 3: name}
@@ -338,9 +338,16 @@ class EntriesTab(QWidget):
             content = self.table.sizeHintForColumn(column)
             widths[column] = max(self._header_hints.get(column, 0), content)
         widths.update(self._chosen)  # dragged by the user
+        wanted = dict(widths)
         floors = self._floors()
         widths[1] = max(widths[1], floors[1])  # a dragged width does not cut a status tag
         spare = self.table.viewport().width() - sum(widths.values()) - NOTE_MIN_WIDTH
+        # the room the MCU column keeps for a wider choice goes first: what it shows stays
+        shown = max(self._mcu_width(shown=True), floors[2])
+        if spare < 0 and 2 not in self._chosen and widths[2] > shown:
+            give = min(widths[2] - shown, -spare)
+            widths[2] -= give
+            spare += give
         # columns the user did not drag give way first, so a dragged width is kept if possible
         order = sorted(floors, key=lambda column: column in self._chosen)
         for column in order:
@@ -355,6 +362,15 @@ class EntriesTab(QWidget):
             if spare < 0:
                 spare += widths[column]
                 widths[column] = 0
+        # a hidden column can free more than was missing: the shrunk columns get it back
+        # before Note does
+        for column in order:
+            if spare <= 0:
+                break
+            if widths[column]:
+                back = min(wanted[column] - widths[column], spare)
+                widths[column] += back
+                spare -= back
         widths[7] = NOTE_MIN_WIDTH + max(spare, 0)
         for column in _DRAGGABLE:
             if column not in self._chosen:
@@ -421,11 +437,46 @@ class EntriesTab(QWidget):
             widest = max(widest, width)
         return widest
 
+    def _mcu_width(self, *, shown: bool = False, choosers_only: bool = False) -> int:
+        """What the MCU column needs: the chip names, and in a chooser (a file that names no
+        chip) its widest choice "auto (<label>)" in the current language, so that picking
+        another choice does not move the columns. `shown`: the choice a chooser shows now
+        instead (what is left when the window is narrow). `choosers_only`: the choosers
+        alone, 0 without any."""
+        text = self.table.fontMetrics()
+        widest = 0 if choosers_only else self.table.horizontalHeader().sectionSizeHint(2)
+        for row in range(self.table.rowCount()):
+            cell = self.table.cellWidget(row, 2)
+            combo = cell.findChild(QComboBox)
+            if combo is not None:
+                choice = combo.currentText() if shown else tr(f"auto ({MCU_WIDEST})")
+                widest = max(widest, text.horizontalAdvance(choice) + 34)  # frame, arrow
+            elif not choosers_only:
+                for name in cell.findChildren(QLabel):
+                    widest = max(widest, text.horizontalAdvance(name.text()) + 16)  # margins
+        return widest
+
     def _floors(self) -> dict[int, int]:
-        """_GIVE_WAY as column -> narrowest width: the address column keeps its status tags."""
+        """_GIVE_WAY as column -> narrowest width: the address column keeps its status tags,
+        an MCU chooser the choice it shows, and no column gets narrower than its title
+        (Image requires is hidden rather than cut)."""
         floors = dict(_GIVE_WAY)
         floors[1] += self._widest_tags()
+        floors[2] = max(
+            min(floors[2], self._mcu_width(shown=True)),
+            self._mcu_width(shown=True, choosers_only=True),
+        )
+        for column, floor in floors.items():  # a header section is cut off, not elided
+            if floor:
+                floors[column] = max(floor, self._header_hint(column))
         return floors
+
+    def _header_hint(self, column: int) -> int:
+        """The width the column's title needs, also while the column is hidden."""
+        header = self.table.horizontalHeader()
+        if header.isSectionHidden(column):
+            return self._header_hints.get(column, 0)
+        return header.sectionSizeHint(column)
 
     def _typing(self) -> tuple[str, int, str, int] | None:
         """(entry id, column, text, cursor) of an address or note being typed, so that a
@@ -515,8 +566,8 @@ class EntriesTab(QWidget):
         assert self._firmware is not None
         if locked or not chip_choosable(self._owner.context, self._firmware, entry):
             shown = label(mcu.label if mcu else "—", tone=dim or "2")
-            return _cell(shown)
-        combo = QComboBox()
+            return _cell(shown, left=3)
+        combo = ElidedComboBox()
         combo.setProperty("kind", "cell")
         auto = self._mcus[0] if len(self._mcus) == 1 and not entry.chip else None
         combo.addItem(tr(f"auto ({auto.label})") if auto else "—", "")
@@ -538,7 +589,7 @@ class EntriesTab(QWidget):
             self._set_chip(e, w)
 
         combo.activated.connect(chosen)
-        return _cell(combo, left=0)  # its text starts where the read-only names start
+        return _cell(combo)
 
     def _address_cell(
         self, address: QLineEdit, entry: Entry, mark: EntryMark | None, note: str
@@ -548,7 +599,7 @@ class EntriesTab(QWidget):
         address.setMaximumWidth(ADDRESS_FIELD_PX)
         widget = QWidget()
         layout = QHBoxLayout(widget)
-        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setContentsMargins(0, 0, 4, 0)
         layout.setSpacing(CELL_TAG_GAP)
         layout.addWidget(address, 1)  # up to its maximum; what is left goes to the stretch
         tags: list[QLabel] = []
@@ -573,7 +624,7 @@ class EntriesTab(QWidget):
     def _name_cell(self, entry: Entry, dim: str | None) -> QWidget:
         widget = QWidget()
         layout = QHBoxLayout(widget)
-        layout.setContentsMargins(6, 0, 6, 0)
+        layout.setContentsMargins(3, 0, 6, 0)
         layout.setSpacing(4)
         name = elided(entry.name, tone=dim)
         layout.addWidget(name, 1)
@@ -837,7 +888,7 @@ def _address_source(entry: Entry) -> str:
     return tr(ADDRESS_SOURCES[entry.address_source])
 
 
-def _cell(widget: QWidget, left: int = 4) -> QWidget:
+def _cell(widget: QWidget, left: int = 0) -> QWidget:
     box = QWidget()
     row = QHBoxLayout(box)
     row.setContentsMargins(left, 0, 4, 0)

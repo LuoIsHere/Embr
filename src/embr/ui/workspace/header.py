@@ -5,6 +5,7 @@ import datetime
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import (
     QFontMetricsF,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QFrame,
@@ -74,6 +75,8 @@ class Header(QWidget):
         self.row.setContentsMargins(0, 0, 0, 0)
         self.row.setSpacing(6)
         self._firmware: Firmware | None = None
+        self._crumb: ElidedLabel | None = None
+        self._name: ElidedLabel | None = None
         self.notes = elided("", tone="3")  # ends in "…" at its actual width
         small(self.notes)
         self._notes_tip = ""
@@ -107,7 +110,7 @@ class Header(QWidget):
         top.addLayout(self.row)
         top.addStretch(1)
         top.addWidget(self.menu_button)
-        layout = QVBoxLayout(self)
+        layout = self._outer = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 0)
         layout.setSpacing(4)
         layout.addLayout(top)
@@ -142,12 +145,14 @@ class Header(QWidget):
         # never wider than its text: the room left goes past the tags, not between crumb and name
         path.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         self.row.addWidget(path)
+        self._crumb = path
         name = elided(firmware.name)
         name.setProperty("heading", "1")
         name.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         shrink_to(name, HEADING_MIN)
         lift_to_baseline(name, path)
         self.row.addWidget(name)
+        self._name = name
         if viewing is not None:  # the user's words: neither translated nor read as markup
             mark = tag("", "info")
             mark.setTextFormat(Qt.TextFormat.PlainText)
@@ -178,6 +183,28 @@ class Header(QWidget):
         self.archive_action.setEnabled(
             status.state.flashable and any(local_file(e) for e in firmware.entries)
         )
+        self._share_room()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._share_room()
+
+    def _share_room(self) -> None:
+        """When the row is too narrow, the breadcrumb ends in "..." first: the name keeps its
+        whole width while the breadcrumb can still give way, down to CRUMB_MIN."""
+        crumb, name = self._crumb, self._name
+        if crumb is None or name is None:
+            return
+        margins = self._outer.contentsMargins()
+        room = self.width() - margins.left() - margins.right() - self.menu_button.width()
+        room -= self.row.spacing() * self.row.count()
+        for index in range(self.row.count()):
+            item = self.row.itemAt(index)
+            shown = item.widget() if item is not None else None
+            if shown is not None and shown not in (crumb, name):
+                room -= shown.sizeHint().width()  # the tags keep their width
+        whole = name.sizeHint().width()
+        name.setMinimumWidth(max(min(whole, room - crumb.minimumWidth()), min(HEADING_MIN, whole)))
 
     def show_files_updated(self, status: TrackStatus) -> None:
         """The grey time left of the notes, alone: a rebuild with the same content changes it
@@ -193,6 +220,7 @@ class Header(QWidget):
 
     def show_project(self, owner: Owner, project_id: str) -> None:
         self._firmware = None
+        self._crumb = self._name = None
         clear_layout(self.row)
         project = owner.library.project(project_id)
         count = len(owner.library.project_firmware(project_id))
@@ -243,8 +271,8 @@ def lift_to_baseline(heading: QLabel, reference: QLabel) -> None:
 
 
 class Banner(QFrame):
-    """Warning strip above the tabs, with an optional action button right after the text
-    (the text is at most BANNER_TEXT_WIDTH wide; the rest of the row stays empty)."""
+    """Warning strip above the tabs: the text takes the width of the strip, an optional
+    action button sits at its right end."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -254,15 +282,13 @@ class Banner(QFrame):
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.TextFormat.RichText)
-        self.text.setMaximumWidth(BANNER_TEXT_WIDTH)
         self.action = button("", "ghost")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 8, 8)
         layout.setSpacing(10)
         layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.text, 1)
-        layout.addWidget(self.action, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addStretch(0)
+        layout.addWidget(self.action, 0, Qt.AlignmentFlag.AlignVCenter)
         self.mode = ""
         self.hide()
 
@@ -287,5 +313,4 @@ NOTES_WIDTH = 900
 """Widest the header's grey line gets, with the files' time; narrower when the window
 leaves less room (the notes then end in "…" where they are cut)."""
 NOTES_GAP = 12
-BANNER_TEXT_WIDTH = 640
 """Between the files' time and the notes."""

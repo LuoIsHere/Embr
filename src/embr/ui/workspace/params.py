@@ -7,7 +7,6 @@ from typing import cast
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QGridLayout,
@@ -30,6 +29,8 @@ from embr.i18n import N_, tr
 from embr.ui.owner import Owner
 from embr.ui.theme import FORM_WIDTH
 from embr.ui.widgets import (
+    ElidedComboBox,
+    WrapCheckBox,
     browse_row,
     button,
     clear_layout,
@@ -120,14 +121,14 @@ class ParamsTab(QWidget):
             self._combo(firmware, "after", AFTER_MODES, firmware.after, "after" in editable),
         )
         group = (
-            (firmware.device or tr("(ungrouped)"))
+            (firmware.device or tr("Ungrouped"))
             if firmware.project_id
             else tr("— (standalone firmware)")
         )
         self._add(
             tr("Group"),
             label(group, tone="2"),
-            tr("change via the ⋯ menu → Move to project…, or drag in the sidebar"),
+            tr("change via the … menu → Move to project…, or drag in the sidebar"),
         )
         notes = NotesEdit(
             firmware.notes, tr("What this firmware is, which board revision, why it exists…")
@@ -164,7 +165,7 @@ class ParamsTab(QWidget):
             )
 
     def _keep_elf(self, firmware: Firmware, locked: bool) -> tuple[QWidget, str]:
-        box = QCheckBox(tr(KEEP_ELF))
+        box = WrapCheckBox(tr(KEEP_ELF))
         box.setChecked(firmware.keep_elf)
         box.setEnabled(not locked)
 
@@ -353,8 +354,10 @@ class ParamsTab(QWidget):
             else sorted({s for c in chipinfo.supported_chips() for s in c.flash_sizes})
         )
         widget = QWidget()
-        row = QHBoxLayout(widget)
-        row.setContentsMargins(0, 0, 0, 0)
+        column = QVBoxLayout(widget)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        row = QHBoxLayout()
         row.setSpacing(6)
         row.addWidget(
             self._combo(firmware, "flash_mode", ("keep", *chipinfo.FLASH_MODES), flash.mode, True)
@@ -363,8 +366,12 @@ class ParamsTab(QWidget):
         row.addWidget(
             self._combo(firmware, "flash_size", ("keep", "detect", *sizes), flash.size, True)
         )
-        row.addWidget(label(tr("keep = leave the bootloader header as built"), tone="3"))
         row.addStretch(1)
+        column.addLayout(row)
+        # below the fields, where it can wrap: beside them it would widen the page
+        column.addWidget(
+            small(label(tr("keep = leave the bootloader header as built"), tone="3", wrap=True))
+        )
         return widget
 
     def _combo(
@@ -372,7 +379,7 @@ class ParamsTab(QWidget):
     ) -> QWidget:
         if not editable:
             return _left(self._fixed(name, value))
-        combo = QComboBox()
+        combo = ElidedComboBox()
         combo.addItems(list(options))
         combo.setCurrentText(value)
         combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
@@ -382,7 +389,7 @@ class ParamsTab(QWidget):
     def _fixed(self, name: str, value: str) -> QComboBox:
         """A value that cannot be changed now: a disabled drop-down holding it, its tooltip
         saying why (see _reasons())."""
-        combo = QComboBox()
+        combo = ElidedComboBox()
         combo.addItem(value)
         combo.setEnabled(False)
         combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)

@@ -23,7 +23,7 @@ from embr.app.archiving import ArchiveUsage
 from embr.core.firmware.files import local_file
 from embr.core.firmware.model import Entry
 from embr.core.versions import Origin, Version, is_renamed, minute
-from embr.i18n import N_, Language, current, tr
+from embr.i18n import ITEM_SEPARATOR, N_, Language, current, tr
 from embr.ui.dialogs.base import Dialog
 from embr.ui.dialogs.device import size_text
 from embr.ui.widgets import label, limit_name, plain_table
@@ -36,7 +36,6 @@ def archive_version(
     name = limit_name(QLineEdit(default_name), clean=True)
     dialog.field(tr("Name"), name)
     notes = QLineEdit()
-    notes.setPlaceholderText(tr("why this version is kept"))
     dialog.field(tr("Notes"), notes)
     copied = [e for e in entries if local_file(e) is not None]
     lines = "".join("<br>•&nbsp;" + tr(f"{html.escape(e.name)} ({e.size:,} bytes)") for e in copied)
@@ -62,7 +61,6 @@ def backup_build(parent: QWidget, firmware_name: str) -> str | None:
         )
     )
     note = QLineEdit()
-    note.setPlaceholderText(tr("why this version is kept"))
     dialog.field(tr("Note"), note)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
@@ -99,19 +97,25 @@ def clean_archive(
         for u in kept:
             for firmware_id in u.firmware_ids:
                 users[firmware_id] = users.get(firmware_id, 0) + 1
-        links = ", ".join(
-            f'<a href="{html.escape(fid)}">{html.escape(names.get(fid, fid))}</a> ({count})'
-            for fid, count in sorted(users.items(), key=lambda item: names.get(item[0], ""))
-        )
+
+        def user(firmware_id: str, count: int) -> str:
+            link = (
+                f'<a href="{html.escape(firmware_id)}">'
+                f"{html.escape(names.get(firmware_id, firmware_id))}</a>"
+            )
+            return tr(f"{link} (1 file)") if count == 1 else tr(f"{link} ({count} files)")
+
+        ordered = sorted(users.items(), key=lambda item: names.get(item[0], ""))
+        links = tr(ITEM_SEPARATOR).join(user(fid, count) for fid, count in ordered)
         kept_text = dialog.text(
             tr(
-                f"1 file is kept because firmware refers to it: {links}. Archived versions "
-                "are firmware too; delete one of them first to free its files."
+                f"1 file is kept because firmware or their versions use it: {links}. Delete "
+                "the listed firmware or clean their versions to free it."
             )
             if len(kept) == 1
             else tr(
-                f"{len(kept)} files are kept because firmware refers to them: {links}. Archived "
-                "versions are firmware too; delete one of them first to free its files."
+                f"{len(kept)} files are kept because firmware or their versions use them: "
+                f"{links}. Delete the listed firmware or clean their versions to free them."
             )
         )
         chosen: list[str] = []
@@ -276,7 +280,11 @@ def clean_versions(parent: QWidget, choices: CleanChoices, today: date) -> list[
         )
         pinned_note.setVisible(bool(pinned))
         dialog.ok.setText(
-            tr("Remove 1 version") if len(removed) == 1 else tr(f"Remove {len(removed)} versions")
+            tr("Remove versions")  # disabled: nothing matches
+            if not removed
+            else tr("Remove 1 version")
+            if len(removed) == 1
+            else tr(f"Remove {len(removed)} versions")
         )
         dialog.ok.setEnabled(bool(removed))
 

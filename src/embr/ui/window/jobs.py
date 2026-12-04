@@ -38,6 +38,7 @@ from embr.ui.adapters import settings as ui_settings
 from embr.ui.adapters.jobs import JobSignals
 from embr.ui.connection import port_text
 from embr.ui.window.recheck import SETTLE_RECHECK_MS
+from embr.ui.workspace.records import RESULT_TEXT
 
 if TYPE_CHECKING:
     from embr.ui.window.main import EmbrWindow
@@ -49,12 +50,6 @@ LOG_LEVELS = {
     LogLevel.ERROR: "error",
 }
 CHECK_LEVELS = {CheckLevel.PASS: "ok", CheckLevel.WARN: "warning", CheckLevel.REFUSE: "error"}
-RESULT_TEXT = {
-    RecordResult.OK: N_("Done"),
-    RecordResult.REFUSED: N_("Refused"),
-    RecordResult.FAILED: N_("Failed"),
-    RecordResult.CANCELLED: N_("Cancelled"),
-}
 READ_FOLDER = "read_folder"
 """settings.ini [ui]: the folder the last read flash was saved to."""
 

@@ -20,7 +20,7 @@ from embr.core.firmware.model import Firmware
 from embr.core.package import PACKAGE_SUFFIX, Package
 from embr.i18n import N_, tr
 from embr.ui.dialogs.base import Dialog, Placement, PlacementFields, notice, replace_ok
-from embr.ui.widgets import browse_row, label, warning_label
+from embr.ui.widgets import WrapCheckBox, browse_row, label, warning_label
 
 PACKAGE_FILTER = N_("Embr packages (*.embr)")
 
@@ -40,15 +40,15 @@ def export_firmware(
     scope = tr("Firmware in this project") if chosen.project_id else tr("Standalone firmware")
     dialog.text(
         tr(
-            f"{scope}; check the ones to put into the package. Tracking firmware is exported as "
-            "fixed firmware with its current entries."
+            f"{scope}: check the ones to include in the package. Tracking firmware is exported "
+            "as fixed firmware with its current entries."
         )
     )
     blocked = {b.firmware_id: b for b in check.blocked}
     boxes: list[tuple[QCheckBox, str]] = []
     for item in firmware:
         reason = blocked.get(item.id)
-        box = QCheckBox(item.name if reason is None else f"{item.name} — {tr(reason.reason)}")
+        box = WrapCheckBox(item.name if reason is None else f"{item.name} — {tr(reason.reason)}")
         box.setChecked(reason is None and item.id == chosen.id)
         box.setEnabled(reason is None)
         if reason is not None:
@@ -104,9 +104,9 @@ def export_project(
     dialog = Dialog(parent, tr("Export project"), tr("Export"), danger=False)
     dialog.text(
         tr(
-            f"Exports <b>{html.escape(project_name)}</b> with its groups and all {count} "
-            "firmware, and every file they use, into one .embr package. Tracking firmware is "
-            "exported as fixed firmware with its current entries."
+            f"Exports <b>{html.escape(project_name)}</b> with its groups, its {count} firmware "
+            "and every file they use into one .embr package. Tracking firmware is exported as "
+            "fixed firmware with its current entries."
         )
     )
     if check.with_dump:
