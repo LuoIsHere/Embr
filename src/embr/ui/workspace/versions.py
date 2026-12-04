@@ -6,9 +6,7 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 
 from PySide6.QtCore import (
-    QEvent,
     QModelIndex,
-    QObject,
     QPersistentModelIndex,
     QPoint,
     QRect,
@@ -45,7 +43,7 @@ from embr.core.versions import (
     version_changes,
 )
 from embr.i18n import ITEM_SEPARATOR, N_, tr
-from embr.ui.adapters import settings as ui_settings
+from embr.ui.column_fit import ColumnFit
 from embr.ui.dialogs.archive import ORIGIN_LABELS
 from embr.ui.dialogs.device import size_text
 from embr.ui.owner import Owner
@@ -61,7 +59,6 @@ NAME_WIDTH = (160, 300)
 NOTE, PINNED = 10, 11
 _DRAGGABLE = tuple(range(NAME, NOTE))
 """Name to Flashed; Note takes what is left, # and Pinned keep their width."""
-_MIN_COLUMN = 40
 _GIVE_WAY = (
     (FRAMEWORK, 70),
     (GIT, 70),
@@ -179,24 +176,21 @@ class VersionsTab(QWidget):
             if title is not None:
                 title.setToolTip(tr(tip))
         plain_table(self.table, ROW_PX)
-        # too narrow for every column at its floor: the table scrolls sideways, the rules
-        # and the button above it stay in view
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._overflow = False
-        """The columns are wider than the table: its scroll bar shows below the rows."""
-        self.table.viewport().installEventFilter(self)  # refit columns, see eventFilter()
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.cellDoubleClicked.connect(self._double_clicked)  # not on the input fields
         header = self.table.horizontalHeader()
-        for column in (0, NOTE, PINNED):
+        for column in (0, PINNED):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
-        self._sizing = False
-        """True while _fit_columns() sets widths (not a drag by the user)."""
-        self._chosen = self._load_widths()
-        """Column -> width the user dragged it to (Name to Flashed)."""
-        self._auto: dict[int, int] = {}
-        """Column -> width _fit_columns() last gave it while the user had not dragged it."""
-        header.sectionResized.connect(self._column_dragged)
+        self.columns = ColumnFit(
+            self.table,
+            stretch=NOTE,
+            stretch_min=NOTE_MIN_WIDTH,
+            draggable=_DRAGGABLE,
+            settings=owner.context.settings,
+            key=COLUMN_WIDTHS,
+            wanted=self._wanted,
+            steps=lambda: _GIVE_WAY,
+        )
         self.table.setItemDelegateForColumn(CHANGES, _ChangesDelegate(self.table, owner))
         self.table.itemChanged.connect(self._pinned)
         self.rules = small(label("", tone="3", wrap=True))
@@ -257,8 +251,8 @@ class VersionsTab(QWidget):
         if has_rows:
             freed = owner.library.versions.exclusive_size(firmware.id)
             self.footer.setText(footer_text(len(self._versions), freed))
-        self._fit_columns()
-        self._fit_height()
+        self.columns.fit_height()
+        self.columns.fit()
         if typing is not None:
             self._restore_typing(*typing)
 
@@ -449,73 +443,13 @@ class VersionsTab(QWidget):
 
     # ---- column widths ----------------------------------------------------------------
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        """Refit on the table viewport's own resize, when it has its final width."""
-        if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
-            self._fit_columns()
-        return super().eventFilter(watched, event)
-
-    def _fit_columns(self) -> None:
-        """Every column gets what its content wants (or the width the user dragged it to);
-        when that is too wide, the columns give way as _GIVE_WAY lists (elided, the tooltip
-        has the full text), never below a column's title (_steps()). Note
-        gets NOTE_MIN_WIDTH plus whatever is left; when even that does not fit, the table
-        scrolls sideways."""
-        if self._firmware is None:
-            return
-        header = self.table.horizontalHeader()
-        widths: dict[int, int] = {}
-        for column in range(len(self.COLUMNS)):
-            if column == NOTE:
-                continue
-            content = self.table.sizeHintForColumn(column)
-            widths[column] = max(header.sectionSizeHint(column), content)
-        # the name's own width within NAME_WIDTH (a dragged width is not held to it)
+    def _wanted(self) -> dict[int, int]:
+        """What each column's cells want (ColumnFit adds the titles); the names within
+        NAME_WIDTH (a dragged width is not held to it)."""
+        widths = {c: self.table.sizeHintForColumn(c) for c in range(len(self.COLUMNS)) if c != NOTE}
         low, high = NAME_WIDTH
         widths[NAME] = min(max(widths[NAME], self._name_width(), low), high)
-        widths.update(self._chosen)
-        spare = self.table.viewport().width() - sum(widths.values()) - NOTE_MIN_WIDTH
-        # a width the user dragged to is kept the longest
-        order = sorted(self._steps(), key=lambda step: step[0] in self._chosen)
-        for column, floor in order:
-            if spare >= 0:
-                break
-            give = min(widths[column] - floor, -spare)
-            if give > 0:
-                widths[column] -= give
-                spare += give
-        widths[NOTE] = NOTE_MIN_WIDTH + max(spare, 0)
-        overflow = spare < 0
-        if overflow != self._overflow:
-            self._overflow = overflow
-            self._fit_height()
-        for column in _DRAGGABLE:
-            if column not in self._chosen:
-                self._auto[column] = widths[column]
-        self._sizing = True
-        try:
-            for column, width in widths.items():
-                self.table.setColumnWidth(column, width)
-        finally:
-            self._sizing = False
-
-    def _steps(self) -> list[tuple[int, int]]:
-        """_GIVE_WAY, each width at least the column's title (a header section does not end
-        in "...", it is cut off)."""
-        header = self.table.horizontalHeader()
-        return [(c, max(floor, header.sectionSizeHint(c))) for c, floor in _GIVE_WAY]
-
-    def _floors(self) -> dict[int, int]:
-        """Column -> the narrowest width it gives way to (the last of its _steps())."""
-        return {c: floor for c, floor in sorted(self._steps(), key=lambda s: -s[1])}
-
-    def _fit_height(self) -> None:
-        """All rows shown (the page scrolls, not the table), and the sideways scroll bar
-        below them while the columns are wider than the table."""
-        height = self.table.horizontalHeader().sizeHint().height() + ROW_PX * len(self._versions)
-        if self._overflow:
-            height += self.table.horizontalScrollBar().sizeHint().height()
-        self.table.setFixedHeight(height + 2)
+        return widths
 
     def _name_width(self) -> int:
         """Cell widgets do not take part in content sizing: the names are measured, in the
@@ -528,32 +462,6 @@ class VersionsTab(QWidget):
                 edit.ensurePolished()
                 widest = max(widest, edit.fontMetrics().horizontalAdvance(edit.text()) + 40)
         return widest
-
-    def _column_dragged(self, column: int, old: int, new: int) -> None:
-        """The user dragged a column edge (Name to Flashed): keep the width, taking the space
-        from Note, which never gets narrower than NOTE_MIN_WIDTH. Saved in settings.ini [ui]."""
-        if self._sizing or column not in _DRAGGABLE:
-            return
-        header = self.table.horizontalHeader()
-        floors = self._floors()
-        others = sum(
-            floors.get(c, header.sectionSize(c))
-            for c in range(len(self.COLUMNS))
-            if c not in (column, NOTE)
-        )
-        widest = self.table.viewport().width() - others - NOTE_MIN_WIDTH
-        limit = max(widest, old, self._auto.get(column, 0))
-        self._chosen[column] = max(_MIN_COLUMN, min(new, limit))
-        self._save_widths()
-        self._fit_columns()
-
-    def _load_widths(self) -> dict[int, int]:
-        saved = ui_settings.load_ints(self._owner.context.settings, COLUMN_WIDTHS) or []
-        return {c: w for c, w in zip(_DRAGGABLE, saved, strict=False) if w > 0}
-
-    def _save_widths(self) -> None:
-        values = [self._chosen.get(c, 0) for c in _DRAGGABLE]  # 0: fit to the content
-        ui_settings.save_ints(self._owner.context.settings, COLUMN_WIDTHS, values)
 
 
 def _cell(widget: QWidget, left: int = 0) -> QWidget:

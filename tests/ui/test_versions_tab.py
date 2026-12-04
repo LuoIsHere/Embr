@@ -346,7 +346,7 @@ def test_dragged_column_widths_are_kept(window: EmbrWindow, tmp_path: Path) -> N
     assert tab.table.columnWidth(NAME) == 150
 
     assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0,0"
-    assert VersionsTab(window)._chosen == {NAME: 150}
+    assert VersionsTab(window).columns.chosen == {NAME: 150}
 
 
 # --- context menu --------------------------------------------------------------------------

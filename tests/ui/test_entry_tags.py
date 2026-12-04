@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 
 from embr.ui.window import EmbrWindow
-from embr.ui.workspace import ADDRESS_FIELD_PX, ADDRESS_PX, EntriesTab
+from embr.ui.workspace import ADDRESS_FIELD_PX, ADDRESS_PX, ROW_PX, EntriesTab
 
 
 def _tags(entries: EntriesTab, row: int, column: int) -> list[QLabel]:
@@ -97,7 +97,7 @@ def test_rows_with_and_without_a_tag_have_the_same_field(
 
 
 @pytest.mark.parametrize("width", [1100, 1360, 1600])
-def test_the_table_never_scrolls_sideways_with_a_tag(
+def test_a_tag_is_whole_and_the_table_scrolls_when_the_columns_do_not_fit(
     window: EmbrWindow, tmp_path: Path, width: int
 ) -> None:
     firmware_id, file = _fixed(window, tmp_path)
@@ -106,7 +106,11 @@ def test_the_table_never_scrolls_sideways_with_a_tag(
 
     table = entries.table
     total = sum(table.columnWidth(c) for c in range(table.columnCount()))
-    assert total <= table.viewport().width()
+    assert not any(table.isColumnHidden(c) for c in range(table.columnCount()))
+    overflow = total > table.viewport().width()
+    assert entries.columns.overflow == overflow
+    rows = table.horizontalHeader().sizeHint().height() + table.rowCount() * ROW_PX
+    assert (table.height() > rows + 2 * table.frameWidth()) == overflow  # room for the bar
     tag = _tags(entries, 0, 1)[0]
     assert tag.width() >= tag.sizeHint().width()
 

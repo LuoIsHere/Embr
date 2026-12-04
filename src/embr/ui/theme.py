@@ -31,6 +31,9 @@ COPY_BUTTON_WIDTH = 72
 """Width of the command bar's Copy button. The style sheet gives it as min-width, which is
 the content width: without the 8 px padding and the 1 px border on each side. A min-width
 from the style sheet replaces the widget's own minimum width (setFixedWidth)."""
+CELL_PAD_X = 6
+"""Left and right padding of a workspace table cell (QTableView::item); it narrows the
+cell widgets too."""
 
 # ---- type scale (logical pixels) ----------------------------------------------------
 TITLE_PX = 18
@@ -425,7 +428,7 @@ QComboBox QAbstractItemView {{ background: {p.raised}; border: 1px solid {p.line
 /* ---- tables and lists ---- */
 QTableView {{ background: {p.content}; border: none; gridline-color: transparent;
   selection-background-color: {p.accent_soft}; selection-color: {p.fg}; }}
-QTableView::item {{ border-bottom: 1px solid {p.line}; padding: 0px 6px; }}
+QTableView::item {{ border-bottom: 1px solid {p.line}; padding: 0px {CELL_PAD_X}px; }}
 QHeaderView::section {{ background: {p.content}; color: {p.fg_3}; border: none;
   border-bottom: 1px solid {p.line_strong}; padding: 0px 9px; min-height: 30px;
   font-size: {SMALL_PX}px; }}
