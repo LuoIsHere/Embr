@@ -6,7 +6,18 @@ import ctypes
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QEvent,
+    QObject,
+    QPoint,
+    QPointF,
+    QRect,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QGuiApplication,
@@ -15,6 +26,7 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPen,
     QResizeEvent,
+    QScreen,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -34,12 +46,23 @@ from embr.ui import icons
 from embr.ui.theme import COPY_BUTTON_WIDTH, Palette
 from embr.ui.widgets import button, label, set_prop
 
-MIN_WIDTH, MIN_HEIGHT = 1100, 700
 SIDEBAR = (160, 236, 420)
 """min, default, max width."""
 RIGHT = (280, 330, 560)
 CENTER_MIN = 620
 """The entries table needs about this much (its columns at their narrowest, Note included)."""
+HANDLE = 6
+"""Width of the column handles."""
+CONTENT_MIN = QSize(CENTER_MIN + HANDLE + RIGHT[0], 400)
+"""The window never gets smaller than this, even on a screen that is smaller still (the window
+then sticks out of the screen): the centre and right columns at their narrowest with the sidebar
+folded away; the top bar, the command bar, a few table rows and the log at its lowest."""
+PREFERRED_MIN = QSize(960, 600)
+"""Smallest window size on a screen with room for it; on a smaller screen the minimum shrinks
+to the screen's available area, down to CONTENT_MIN."""
+FIRST_SIZE = QSize(1280, 800)
+"""Size on the first start, capped at FIRST_SHARE of the screen's available area."""
+FIRST_SHARE = 0.9
 AUTO_HIDE_WIDTH = 1180
 """Below this window width the sidebar folds away on its own."""
 EDGE = 6
@@ -301,6 +324,21 @@ _DWMWA_WINDOW_CORNER_PREFERENCE = 33
 _DWMWCP_ROUND = 2
 
 
+def min_size(available: QSize | None) -> QSize:
+    """The window's minimum size on a screen with this much free space (None: unknown yet)."""
+    if available is None:
+        return QSize(CONTENT_MIN)
+    return PREFERRED_MIN.boundedTo(available).expandedTo(CONTENT_MIN)
+
+
+def fit_inside(frame: QRect, area: QRect) -> QRect:
+    """`frame` moved so that it lies inside `area` where it can (its top left wins otherwise)."""
+    moved = QRect(frame)
+    moved.moveLeft(max(area.left(), min(frame.left(), area.right() - frame.width() + 1)))
+    moved.moveTop(max(area.top(), min(frame.top(), area.bottom() - frame.height() + 1)))
+    return moved
+
+
 class FrameWindow(QMainWindow):
     """The window shell. Panels are set with set_panels(); the owner wires the rest."""
 
@@ -310,14 +348,14 @@ class FrameWindow(QMainWindow):
     def __init__(self, versions: str) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
-        self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
+        self.setMinimumSize(min_size(None))
         self.setMouseTracking(True)
         root = QWidget()
         root.setObjectName("window")
         root.setMouseTracking(True)
         self.topbar = TopBar(self, versions)
         self.columns = ResettableSplitter(Qt.Orientation.Horizontal)
-        self.columns.setHandleWidth(6)
+        self.columns.setHandleWidth(HANDLE)
         self.columns.setChildrenCollapsible(False)
         self.cmdbar = CommandBar()
         layout = QVBoxLayout(root)
@@ -338,9 +376,50 @@ class FrameWindow(QMainWindow):
         """Called with (event type, message) for every native event (port changes, system
         settings)."""
 
+        self._watched_screen: QScreen | None = None
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         round_corners(self)
+        if self._watched_screen is None:  # first show: the native window exists from now on
+            handle = self.windowHandle()
+            handle.screenChanged.connect(self._watch_screen)
+            self._watch_screen(handle.screen())
+
+    def _watch_screen(self, screen: QScreen | None) -> None:
+        """Follow the screen the window is on: the minimum size depends on its free area. Moving
+        to a larger screen only relaxes the minimum; the window keeps its size."""
+        if self._watched_screen is not None:
+            with contextlib.suppress(RuntimeError, TypeError):
+                self._watched_screen.availableGeometryChanged.disconnect(self._fit_minimum)
+        self._watched_screen = screen
+        if screen is not None:
+            screen.availableGeometryChanged.connect(self._fit_minimum)
+        self._fit_minimum()
+
+    def _fit_minimum(self) -> None:
+        screen = self._watched_screen
+        self.setMinimumSize(min_size(screen.availableGeometry().size() if screen else None))
+
+    def place(self, geometry: QByteArray | None) -> None:
+        """Restore a saved geometry, or size and centre the window for a first start. Either
+        way the window ends up inside the available area of its screen when it fits there:
+        restoreGeometry() moves a window back onto the screen but never shrinks it."""
+        if geometry is not None and self.restoreGeometry(geometry):
+            screen = self.screen()
+            area = screen.availableGeometry()
+            self.setMinimumSize(min_size(area.size()))
+            frame = self.geometry()
+            if frame.width() > area.width() or frame.height() > area.height():
+                size = frame.size().boundedTo(area.size()).expandedTo(self.minimumSize())
+                self.setGeometry(fit_inside(QRect(frame.topLeft(), size), area))
+            return
+        area = self.screen().availableGeometry()
+        self.setMinimumSize(min_size(area.size()))
+        size = FIRST_SIZE.boundedTo(area.size() * FIRST_SHARE).expandedTo(self.minimumSize())
+        frame = QRect(QPoint(0, 0), size)
+        frame.moveCenter(area.center())
+        self.setGeometry(frame)
 
     def set_panels(self, sidebar: QWidget, center: QWidget, right: QWidget) -> None:
         self.sidebar, self.center, self.right = sidebar, center, right
@@ -355,7 +434,7 @@ class FrameWindow(QMainWindow):
         self.reset_columns()
 
     def reset_columns(self) -> None:
-        total = max(self.columns.width(), MIN_WIDTH)
+        total = max(self.columns.width(), PREFERRED_MIN.width())
         self.columns.setSizes([SIDEBAR[1], total - SIDEBAR[1] - RIGHT[1], RIGHT[1]])
 
     def _reset_column(self, handle_index: int) -> None:

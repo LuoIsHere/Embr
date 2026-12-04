@@ -203,11 +203,7 @@ class Appearance:
 
     def restore_layout(self) -> None:
         settings = self._window.context.settings
-        geometry = ui_settings.load_bytes(settings, "window")
-        if geometry is not None:
-            self._window.restoreGeometry(geometry)
-        else:
-            self._window.resize(1280, 800)
+        self._window.place(ui_settings.load_bytes(settings, "window"))
         columns = ui_settings.load_ints(settings, "columns")
         if columns is not None and len(columns) == 3:
             self._window.columns.setSizes(columns)

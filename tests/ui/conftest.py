@@ -16,6 +16,7 @@ from embr.app.context import open_context
 from embr.core.storage.paths import AppPaths, prepare
 from embr.i18n import Language, current, set_language
 from embr.ui import motion
+from embr.ui.frame import FIRST_SIZE
 from embr.ui.window import EmbrWindow
 
 
@@ -42,6 +43,9 @@ def window(qapp: QCoreApplication, tmp_path: Path) -> Iterator[EmbrWindow]:
     prepare(paths)
     context = open_context(paths)
     shown = EmbrWindow(context)
+    # The offscreen screen is 800x800, which would cap a first start at the smallest window;
+    # the tests lay out at the size a first start gets on a common desktop screen.
+    shown.resize(FIRST_SIZE)
     yield shown
     shown.close()
     shown.deleteLater()  # a closed window kept alive slows every later style sheet change
