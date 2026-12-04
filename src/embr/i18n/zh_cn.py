@@ -436,10 +436,7 @@ TEXT: dict[str, str] = {
     "Groups are display folders inside this project. Drag a firmware onto a group in the sidebar to move it there; drop it on the project name to make it ungrouped.": (
         "分组是项目内用于展示的文件夹。在侧栏中将固件拖到分组上即可移入；拖到项目名上则改为未分组。"
     ),
-    "Firmware in this project ({0})": "此项目中的固件（{0}）",
     "Ungrouped": "未分组",
-    "(empty)": "（空）",
-    "(none)": "（无）",
     "{0} firmware in it will stay in the project as <b>Ungrouped</b>. Nothing is deleted.": (
         "其中的 {0} 个固件会留在项目中，改为<b>未分组</b>。不会删除任何内容。"
     ),
@@ -455,8 +452,8 @@ TEXT: dict[str, str] = {
     ),
     "Also delete all firmware in this project": "同时删除此项目中的所有固件",
     "Search projects and firmware": "搜索项目和固件",
-    "{0} New   firmware · project": "{0} 新建   固件 · 项目",
-    "{0} New": "{0} 新建",
+    "New   firmware · project": "新建   固件 · 项目",
+    "New": "新建",
     "fixed, add entries by hand": "固定型，手动添加条目",
     "Import ESP-IDF build…": "导入 ESP-IDF 构建…",
     "follows a build folder": "跟随一个构建目录",
@@ -725,7 +722,6 @@ TEXT: dict[str, str] = {
     "partition {0}": "分区 {0}",
     "auto": "自动",
     "manual": "手动",
-    "derived": "derived",
     # .embr export and import
     "Export…": "导出…",
     "Export project…": "导出项目…",
@@ -916,6 +912,10 @@ TEXT: dict[str, str] = {
     "<b>{0}</b> was created by a newer version of Embr and is read-only here.": "<b>{0}</b> 由更新版本的 Embr 创建，在此版本中只读。",
     "This project was created by a newer version of Embr and is read-only here.": "此项目由更新版本的 Embr 创建，在此版本中只读。",
     "Quick flash": "快速烧录",
+    "Saved with each firmware; select a firmware first": "按固件分别保存；请先选择固件",
+    "From the build: flasher_args.json": "来自构建：flasher_args.json",
+    "From the build: bootloader image header": "来自构建：bootloader 镜像头",
+    "keep: the header could not be read; the image is flashed as built": "keep：无法读取镜像头，镜像按构建原样烧录",
     "Skip Connect & identify and flash directly. The chip is still identified and checked during the flash; writing is refused if the chip does not match or a security feature is on.": (
         "跳过“连接并识别”，直接烧录。烧录时仍会识别并检查芯片；芯片不符或已启用安全功能时拒绝写入。"
     ),

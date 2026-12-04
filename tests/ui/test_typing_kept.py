@@ -136,8 +136,10 @@ def _check_texts(window: EmbrWindow) -> list[str]:
             if item is None:
                 continue
             widget, nested = item.widget(), item.layout()
-            if isinstance(widget, QLabel):
+            if isinstance(widget, QLabel) and widget.text():
                 texts.append(widget.text())
+            if nested is None and widget is not None:  # a check row: its own layout
+                nested = widget.layout()
             if nested is not None:
                 pending.append(nested)
     return texts

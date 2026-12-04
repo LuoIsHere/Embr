@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from PySide6.QtCore import (
+    QEasingCurve,
     QEvent,
     QMargins,
     QMimeData,
@@ -13,6 +14,7 @@ from PySide6.QtCore import (
     QRectF,
     Qt,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -23,16 +25,19 @@ from PySide6.QtGui import (
     QDragMoveEvent,
     QDropEvent,
     QHoverEvent,
+    QIcon,
     QKeyEvent,
     QMouseEvent,
     QPainter,
+    QPaintEvent,
     QPixmap,
+    QRegion,
     QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMenu,
     QTreeWidget,
@@ -46,19 +51,16 @@ from embr.app.library import ARCHIVE_ORIGIN, FirmwareFlag, FirmwareRow, Tree
 from embr.core import chipinfo
 from embr.core.firmware.model import Source
 from embr.i18n import tr
-from embr.ui import icons, reorder
-from embr.ui.reorder import ANIMATION_MS, EDGE, SCROLL_STEP, Block, Colors, Overlay
-from embr.ui.theme import Palette
-from embr.ui.widgets import button, elided, label, set_prop, tag
+from embr.ui import icons, motion, reorder
+from embr.ui.reorder import EDGE, SCROLL_STEP, Block, Colors, Overlay
+from embr.ui.theme import LIGHT, Palette, caption_font
+from embr.ui.widgets import IconLabel, button, elided, label, set_prop, tag
 
 MIME = "application/x-embr-firmware"
 PLUS = chr(0xFF0B)
 """Full-width plus, as in the UI mock."""
-TIMES = chr(0xD7)
-"""Multiplication sign: tag for a missing source."""
 SEARCH_DELAY_MS = 150
 """query_changed is sent once typing has paused this long (each search rebuilds the tree)."""
-DIMMED = 0.45
 
 
 @dataclass(frozen=True)
@@ -105,23 +107,27 @@ def chips_text(mcus: tuple[str, ...]) -> str:
     return mcus[0] if mcus else ""
 
 
-INDENT = 8
-SPARE_MIN = 40
+INDENT = 14
+"""Tree: indent of groups (and of firmware, whose names line up with group names)."""
+PROJECT_ROW, GROUP_ROW, FIRMWARE_ROW, HEADER_ROW, PLACEHOLDER_ROW = 30, 28, 44, 34, 26
+"""Row heights."""
+SPARE_MIN = FIRMWARE_ROW
 """Height of the spare row at the end when the rows fill the list (a firmware row's)."""
 NAME_MIN = 72
 """Firmware rows: below this much room for the name, optional meta gives way."""
-"""Tree: indent of groups (and of firmware, whose names line up with group names)."""
+CARET = 12
 
 
 class Row(QWidget):
     """Content of one tree row: caret, label (one or two lines), meta on the right."""
 
-    def __init__(self, indent: int, caret: str = "") -> None:
+    def __init__(self, indent: int, caret: QIcon | None = None) -> None:
         super().__init__()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setStyleSheet("background: transparent;")
-        self.caret = label(caret, tone="3")
-        self.caret.setFixedWidth(10)
+        self.setAutoFillBackground(False)
+        self.caret = IconLabel(CARET)
+        if caret is not None:
+            self.caret.set_icon(caret)
         self.text = QVBoxLayout()
         self.text.setContentsMargins(0, 0, 0, 0)
         self.text.setSpacing(0)
@@ -129,8 +135,8 @@ class Row(QWidget):
         self.meta.setContentsMargins(0, 0, 0, 0)
         self.meta.setSpacing(4)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(4 + indent, 5, 6, 5)
-        layout.setSpacing(4)
+        layout.setContentsMargins(6 + indent, 4, 8, 4)
+        layout.setSpacing(6)
         layout.addWidget(self.caret)
         layout.addLayout(self.text, 1)
         layout.addLayout(self.meta)
@@ -164,6 +170,46 @@ class Row(QWidget):
             if self.width() - fixed - meta >= NAME_MIN:
                 break
             widget.setVisible(False)
+
+
+class Flashing(QWidget):
+    """The "flashing" tag of the firmware being flashed, led by a dot that breathes
+    (opacity 0.35 to 1 and back over BREATH_MS) while animations play."""
+
+    BREATH_MS = 1400
+
+    def __init__(self, text: str, color: str) -> None:
+        super().__init__()
+        self._color = QColor(color)
+        self._level = 1.0
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 0, 0)  # room for the dot
+        layout.setSpacing(0)
+        layout.addWidget(tag(text, "info"))
+        self._breath = QVariantAnimation(self)
+        self._breath.setStartValue(1.0)
+        self._breath.setKeyValueAt(0.5, 0.35)
+        self._breath.setEndValue(1.0)
+        self._breath.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._breath.setDuration(self.BREATH_MS)
+        self._breath.setLoopCount(-1)
+        self._breath.valueChanged.connect(self._breathe)
+        if motion.enabled():
+            self._breath.start()
+
+    def _breathe(self, value: object) -> None:
+        self._level = float(value)  # pyright: ignore[reportArgumentType]
+        self.update(0, 0, 10, self.height())
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        color = QColor(self._color)
+        color.setAlphaF(self._level)
+        painter.setBrush(color)
+        painter.drawEllipse(QRectF(0, self.height() / 2 - 3, 6, 6))
+        painter.end()
 
 
 QUIET_ROWS = frozenset({"header", "placeholder", "spare"})
@@ -216,7 +262,7 @@ class FirmwareTree(QTreeWidget):
         """What the highlighted drop row stands for, to find its new row after a rebuild."""
         self.sortable = True
         self.read_only: frozenset[str] = frozenset()
-        self.colors = Colors("#f6f7f9", "#ffffff", "#d9dde3", "#e4e8ee")
+        self.colors = Colors(LIGHT.chrome, LIGHT.raised, LIGHT.line_strong, LIGHT.accent_soft)
         self._sort: _Sort | None = None
         self._scroller = QTimer(self)
         self._scroller.setInterval(16)
@@ -502,7 +548,11 @@ class FirmwareTree(QTreeWidget):
                     painter.setBrush(QColor(self.colors.selected))
                     painter.drawRoundedRect(QRectF(0, y, width, height), 5, 5)
                 widget.resize(width, height)
-                painter.drawPixmap(0, y, widget.grab())
+                # the children only: the row has no background of its own, and grab() would
+                # fill one in (the window colour) over the selection painted above
+                widget.render(
+                    painter, QPoint(0, y), QRegion(), QWidget.RenderFlag.DrawChildren
+                )
             y += height
         painter.end()
         return picture
@@ -591,7 +641,7 @@ class FirmwareTree(QTreeWidget):
         overlay = sort.overlay
         if cancelled:
             overlay.drop_back()
-            QTimer.singleShot(ANIMATION_MS + 20, overlay.deleteLater)
+            QTimer.singleShot(motion.duration(motion.DRAG) + 20, overlay.deleteLater)
         else:
             overlay.hide()
             overlay.deleteLater()
@@ -624,7 +674,7 @@ class Sidebar(QWidget):
         self.search.setClearButtonEnabled(True)
         self._search_icon = QAction(self.search)
         self.search.addAction(self._search_icon, QLineEdit.ActionPosition.LeadingPosition)
-        self.new_button = button(tr(f"{PLUS} New   firmware · project"), "newbtn")
+        self.new_button = button(tr("New   firmware · project"), "newbtn")
         self.new_menu = QMenu(self)
         self.new_menu.setToolTipsVisible(True)
         self.new_menu.addAction(tr("New firmware"), self.new_firmware.emit).setToolTip(
@@ -667,20 +717,30 @@ class Sidebar(QWidget):
         self._built: tuple[object, ...] | None = None
         """What the rows were last built from (the selection aside); None when they must be
         built again."""
+        self._palette: Palette = LIGHT
 
     def _typed(self, _text: str) -> None:
         self._search_timer.start()  # restarted by every key
 
     def apply_palette(self, p: Palette) -> None:
-        self._search_icon.setIcon(icons.icon("search", p.fg_3))
-        self.tree.colors = Colors(p.panel_2, p.panel, p.line, p.sel)
+        """New colours; the rows, whose icons carry them, are built again on the next
+        show_tree()."""
+        self._palette = p
+        self._search_icon.setIcon(icons.icon("search", p.fg_3, 14))
+        self.new_button.setIcon(icons.icon("plus", p.fg_2, 14, hover_color=p.fg))
+        self.tree.colors = Colors(p.chrome, p.raised, p.line_strong, p.accent_soft)
+        self._built = None
+
+    def _caret(self, folded: bool) -> QIcon:
+        p = self._palette
+        return icons.icon("chevron-right" if folded else "chevron-down", p.fg_3, CARET)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         """A narrow sidebar shows "+ New" instead of the whole button text (a button cannot
         elide; its text would be cut on both sides)."""
         super().resizeEvent(event)
-        full, short = tr(f"{PLUS} New   firmware · project"), tr(f"{PLUS} New")
-        room = self.new_button.width() - 26  # padding and border
+        full, short = tr("New   firmware · project"), tr("New")
+        room = self.new_button.width() - 40  # icon, padding and border
         fits = self.new_button.fontMetrics().horizontalAdvance(full) <= room
         self.new_button.setText(full if fits else short)
 
@@ -721,13 +781,13 @@ class Sidebar(QWidget):
         for project in data.projects:
             key = f"p:{project.id}"
             folded = key in self._folded
-            row = Row(0, "▸" if folded else "▾")
+            row = Row(0, self._caret(folded))
             name = elided(project.name)
-            name.setStyleSheet("font-weight: 600;")
+            name.setProperty("strong", "1")
             row.text.addWidget(name)
             row.meta.addWidget(label(str(project.firmware_count), tone="3"))
             row.setToolTip(project.notes or project.name)
-            item = self._add(row, Node("project", project.id, drop="project"), 26)
+            item = self._add(row, Node("project", project.id, drop="project"), PROJECT_ROW)
             if selected == ("project", project.id):
                 self.tree.setCurrentItem(item)
             if folded:
@@ -737,14 +797,14 @@ class Sidebar(QWidget):
             for group in project.groups:
                 gkey = f"g:{project.id}:{group.name}"
                 gfolded = gkey in self._folded
-                grow = Row(INDENT, "▸" if gfolded else "▾")
+                grow = Row(INDENT, self._caret(gfolded))
                 gname = elided(group.name or tr("Ungrouped"), tone="2" if group.name else "3")
                 grow.text.addWidget(gname)
                 if not group.firmware:
                     grow.meta.addWidget(label(tr("empty"), tone="3"))
                 else:
                     grow.meta.addWidget(label(str(len(group.firmware)), tone="3"))
-                self._add(grow, Node("group", project.id, group.name, drop="group"), 24)
+                self._add(grow, Node("group", project.id, group.name, drop="group"), GROUP_ROW)
                 if not gfolded:
                     for fw in group.firmware:
                         self._firmware(fw, INDENT)  # name aligned with the group name
@@ -789,13 +849,13 @@ class Sidebar(QWidget):
     def _header(self, text: str, node: Node | None = None) -> None:
         widget = QWidget()
         widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)  # drop highlight
-        widget.setStyleSheet("background: transparent;")
         caption = elided(text)  # narrow sidebar: "STANDALONE FIRMW…", not cut off
         caption.setProperty("group", "1")
+        caption.setFont(caption_font())
         layout = QHBoxLayout(widget)
-        layout.setContentsMargins(8, 8, 8, 2)
+        layout.setContentsMargins(8, 14, 8, 4)
         layout.addWidget(caption)
-        item = self._add(widget, node or Node("header"), 28)
+        item = self._add(widget, node or Node("header"), HEADER_ROW)
         item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled)
 
     def _placeholder(self, text: str, indent: int, node: Node | None = None) -> None:
@@ -803,44 +863,54 @@ class Sidebar(QWidget):
         caption = label(text, tone="3")
         caption.setWordWrap(True)
         row.text.addWidget(caption)
-        item = self._add(row, node or Node("placeholder"), 24)
+        item = self._add(row, node or Node("placeholder"), PLACEHOLDER_ROW)
         item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled)
 
     def _firmware(self, fw: FirmwareRow, indent: int) -> None:
+        p = self._palette
+        reason = self._dimmed.get(fw.id)
+        # dimmed: not for the identified board, or its files are missing; the text turns to
+        # the disabled colour (no opacity effect, which nests badly with other effects)
+        dim = reason is not None or fw.flag == FirmwareFlag.MISSING
         row = Row(indent)
         name = elided(fw.name)
         # a path, or the fixed text of archived firmware (translated)
         origin_text = tr(fw.origin) if fw.origin == ARCHIVE_ORIGIN else fw.origin
         origin = elided(origin_text, tone="3", mono=True)
-        origin.setStyleSheet("font-size: 11px;")
+        origin.setProperty("size", "micro")
         row.text.addWidget(name)
         if fw.origin:  # no second line: the name stays centred in the row
             row.text.addWidget(origin)
-        source = {Source.IDF_BUILD: ("IDF", "info"), Source.PIO_BUILD: ("PIO", "info")}.get(
-            fw.source, ("ARC", "gray") if fw.source == Source.ARCHIVED else None
+        source = {Source.IDF_BUILD: "IDF", Source.PIO_BUILD: "PIO", Source.ARCHIVED: "ARC"}.get(
+            fw.source
         )
         if source is not None:
-            row.add_optional(tag(*source), 2)
+            row.add_optional(tag(source, "gray"), 2)
+        state = None
         if fw.flag == FirmwareFlag.NEEDS_CONFIRMATION:
-            row.meta.addWidget(tag("!", "warn"))
-        elif fw.flag in (FirmwareFlag.MISSING, FirmwareFlag.BLOCKED):
-            row.meta.addWidget(tag(TIMES, "bad"))
+            state = ("triangle-alert", p.warn, tr("needs confirmation"))
+        elif fw.flag == FirmwareFlag.MISSING:
+            state = ("circle-x", p.bad, tr("file missing"))
+        elif fw.flag == FirmwareFlag.BLOCKED:
+            state = ("circle-x", p.bad, tr("build incomplete"))
+        if state is not None:
+            mark = IconLabel(14)
+            mark.set_icon(icons.icon(state[0], state[1], 14))
+            mark.setAccessibleName(state[2])
+            row.meta.addWidget(mark)
         if fw.id == self._busy_id:
-            row.meta.addWidget(tag(tr("flashing"), "info"))
+            row.meta.addWidget(Flashing(tr("flashing"), p.accent))
         if fw.mcus:
             row.add_optional(label(chips_text(fw.mcus), tone="3"), 1)  # hidden before the tag
-        reason = self._dimmed.get(fw.id)
         tip = origin_text or fw.name
         row.setToolTip(
             tip if reason is None else tr(f"{tip}\nNot for the identified board: {tr(reason)}")
         )
-        dimmed = reason is not None
-        if fw.flag == FirmwareFlag.MISSING or dimmed:
-            effect = QGraphicsOpacityEffect(row)
-            effect.setOpacity(DIMMED if dimmed else 0.6)
-            row.setGraphicsEffect(effect)
+        if dim:
+            for text in row.findChildren(QLabel):
+                text.setProperty("dim", "1")
         node = Node("firmware", fw.project_id, fw.device, fw.id)
-        item = self._add(row, node, 40)
+        item = self._add(row, node, FIRMWARE_ROW)
         if self._selected == ("firmware", fw.id):
             self.tree.setCurrentItem(item)
 

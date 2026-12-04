@@ -170,7 +170,7 @@ def test_the_gap_above_the_banner_is_kept_only_while_it_shows(
 ) -> None:
     _viewed(window, tmp_path)
     view = window.firmware_view
-    assert not view.banner.isHidden() and view._body.contentsMargins().top() == 10
+    assert not view.banner.isHidden() and view._body.contentsMargins().top() == 8
     window.leave_version()
     assert view.banner.isHidden() and view._body.contentsMargins().top() == 0
 

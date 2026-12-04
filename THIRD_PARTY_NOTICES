@@ -41,8 +41,11 @@ tibs 2.0.2                 MIT
 Bundled assets
 --------------
 Lucide icons                             ISC   https://lucide.dev
-    menu, panel-left, search, circle-help
-HarmonyOS Sans SC (Regular, Bold)        HarmonyOS Sans Fonts License Agreement
+    menu, panel-left, search, circle-help, chevron-right, chevron-down,
+    plus, ellipsis, check, x, circle-check, circle-x, triangle-alert,
+    clock, ban, circle-minus, copy, folder-open, maximize-2, minimize-2,
+    corner-down-left, arrow-up-down, cpu
+HarmonyOS Sans SC (Regular, Medium, Bold) HarmonyOS Sans Fonts License Agreement
     Copyright 2021 Huawei Device Co., Ltd. Bundled unmodified from
     https://github.com/openharmony/resources; the agreement is in
     embr/resources/fonts/LICENSE_Fonts next to the font files.

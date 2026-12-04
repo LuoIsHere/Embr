@@ -572,43 +572,30 @@ def test_disabled_while_a_job_runs(window: EmbrWindow, tmp_path: Path) -> None:
 
 
 def test_visible_without_a_firmware(window: EmbrWindow) -> None:
+    """Without a firmware the erase box stays in place, disabled, and says why."""
     _quiet(window)
     _settle(window, 330)
     panel = window.connection
     assert window.selected_firmware_id() is None
-    assert not panel.erase_all.isVisible()
-    assert not panel.erase_help.isVisible()
+    assert panel.erase_all.isVisible() and not panel.erase_all.isEnabled()
+    assert panel.erase_all.toolTip() == "Saved with each firmware; select a firmware first"
     assert panel.quick.isVisible()
     assert panel.quick.isEnabled()
 
 
-@pytest.mark.parametrize(("right", "wrapped"), [(330, True), (420, False)])
-def test_own_row_in_a_narrow_english_column(
-    window: EmbrWindow, tmp_path: Path, right: int, wrapped: bool
+@pytest.mark.parametrize("right", [280, 420])
+def test_quick_flash_is_always_on_the_second_row(
+    window: EmbrWindow, tmp_path: Path, right: int
 ) -> None:
     _single(_quiet(window), tmp_path)
     _settle(window, right)
     panel = window.connection
     assert panel.erase_all.isVisible() and panel.quick.isVisible()
     assert panel.erase_help.isVisible()
-    assert panel.wrapped() is wrapped
-    below = (
-        panel.quick.mapTo(panel, panel.quick.rect().topLeft()).y()
-        > panel.erase_all.mapTo(panel, panel.erase_all.rect().bottomLeft()).y()
-    )
-    assert below is wrapped
-
-
-@pytest.mark.parametrize(("right", "wrapped"), [(280, True), (310, False)])
-def test_own_row_in_a_narrow_chinese_column(
-    tmp_path: Path, qapp: QCoreApplication, right: int, wrapped: bool
-) -> None:
-    with _open(AppPaths(tmp_path / "Embr"), Language.ZH_CN) as shown:
-        _single(shown, tmp_path)
-        _settle(shown, right)
-        assert shown.connection.erase_all.isVisible()
-        assert shown.connection.erase_help.isVisible()
-        assert shown.connection.wrapped() is wrapped
+    erase = panel.erase_all.mapTo(panel, panel.erase_all.rect().topLeft())
+    quick = panel.quick_text.mapTo(panel, panel.quick_text.rect().topLeft())
+    assert quick.y() > panel.erase_all.mapTo(panel, panel.erase_all.rect().bottomLeft()).y()
+    assert abs(quick.x() - erase.x()) < 4  # both on the left
 
 
 # ---- Simplified Chinese ----------------------------------------------------------------

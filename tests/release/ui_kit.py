@@ -508,13 +508,15 @@ def checks(window: Any) -> list[Check]:
     found: list[Check] = []
     for index in range(layout.count()):
         row = layout.itemAt(index)
-        inner = row.layout() if row is not None else None
-        if inner is None:
+        box = row.widget() if row is not None else None
+        inner = box.layout() if box is not None else None
+        if box is None or inner is None:
             continue
-        labels = [w for w in layout_widgets(inner) if isinstance(w, QLabel)]
+        labels = [w for w in layout_widgets(inner) if isinstance(w, QLabel) and w.text()]
         texts = [plain(w.text()) for w in labels]
+        state = str(box.property("state") or "").upper()  # the row's icon, as a word
         if texts:
-            found.append(Check(texts[0], texts[1] if len(texts) > 1 else "", " ".join(texts[2:])))
+            found.append(Check(state, texts[0], " ".join(texts[1:])))
     return found
 
 
@@ -858,7 +860,6 @@ KEEP_ENGLISH = {
     "idf",
     "pio",
     "arc",
-    "derived",
     "in",
     "download",
     "mode",

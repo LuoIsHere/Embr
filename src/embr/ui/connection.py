@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -24,8 +23,20 @@ from embr.i18n import N_, tr
 from embr.ui import icons
 from embr.ui.icons import keys_pixmap
 from embr.ui.sidebar import chip_name
-from embr.ui.theme import Palette
-from embr.ui.widgets import HelpMark, Switch, button, clear_layout, label, restyle, small, tag
+from embr.ui.theme import LIGHT, Palette
+from embr.ui.widgets import (
+    HelpMark,
+    IconLabel,
+    ProgressLine,
+    Switch,
+    button,
+    clear_layout,
+    label,
+    restyle,
+    set_prop,
+    small,
+    tag,
+)
 
 BAUDS = (115200, 230400, 460800, 921600, 1500000, 2000000)
 CONNECTION_LABELS: dict[str, str] = {
@@ -43,11 +54,19 @@ ERASE_TIP = N_(
     "Erase the whole flash before writing. All data on the flash is cleared, including NVS "
     "(Wi-Fi credentials and other stored data). Saved with the firmware."
 )
+ERASE_NO_FIRMWARE = N_("Saved with each firmware; select a firmware first")
 CHECK_TEXT = {
     CheckState.PASS: "PASS",
     CheckState.WARN: "WARN",
     CheckState.REFUSE: "REFUSE",
     CheckState.LATER: "LATER",
+}
+"""Each check's state for screen readers and in its tooltip; the row shows CHECK_ICONS."""
+CHECK_ICONS = {
+    CheckState.PASS: "circle-check",
+    CheckState.WARN: "triangle-alert",
+    CheckState.REFUSE: "circle-x",
+    CheckState.LATER: "clock",
 }
 
 
@@ -115,7 +134,7 @@ class ConnectionPanel(QWidget):
         super().__init__()
         self.setObjectName("right")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self._palette: Palette | None = None
+        self._palette: Palette = LIGHT
         self._ports: tuple[PortInfo, ...] = ()
         self._wanted: PortInfo | None = None
         """The port last chosen (by the user, or picked when there was none): kept while it
@@ -131,7 +150,7 @@ class ConnectionPanel(QWidget):
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
             )
             combo.setMinimumContentsLength(8)
-        self.identify = button(tr("Connect && identify"))
+        self.identify = button(tr("Connect && identify"), "tinted")
         board_hint = tr("Available after Connect & identify on this port")
         self.erase = button(tr("Erase flash…"))
         self.erase.setToolTip(board_hint)
@@ -148,20 +167,22 @@ class ConnectionPanel(QWidget):
         self.identity = QVBoxLayout()
         self.identity.setContentsMargins(0, 0, 0, 0)
         connect = QVBoxLayout()
-        connect.setSpacing(6)
-        connect.addLayout(_row(tr("Port"), self.port))
-        connect.addLayout(_row(tr("Baud"), self.baud))
+        connect.setSpacing(8)
+        captions = (tr("Port"), tr("Baud"))
+        caption_width = max(label(c, tone="3").sizeHint().width() for c in captions)
+        connect.addLayout(_row(captions[0], self.port, caption_width))
+        connect.addLayout(_row(captions[1], self.baud, caption_width))
         connect.addWidget(self.identify)
         connect.addLayout(board)
         connect.addWidget(self.board_log)
         connect.addLayout(self.identity)
         # ---- checks ----
         self.checks = QVBoxLayout()
-        self.checks.setSpacing(5)
+        self.checks.setSpacing(2)
         checks = QVBoxLayout()
-        checks.setSpacing(6)
+        checks.setSpacing(8)
         title = QLabel(tr("Checks"))
-        title.setStyleSheet("font-weight: 600;")
+        title.setProperty("title", "1")
         checks.addWidget(title)
         checks.addLayout(self.checks)
         top = QWidget()
@@ -171,7 +192,7 @@ class ConnectionPanel(QWidget):
         top_layout.addWidget(_section(connect))
         top_layout.addWidget(_section(checks))
         top_layout.addStretch(1)
-        scroll = QScrollArea()
+        scroll = self._scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -189,6 +210,7 @@ class ConnectionPanel(QWidget):
         erase.setSpacing(4)
         erase.addWidget(self.erase_all)
         erase.addWidget(self.erase_help)
+        erase.addStretch(1)
         self.quick = Switch()
         self.quick.setToolTip(tr(QUICK_TIP))
         self.quick.setAccessibleName(tr("Quick flash"))
@@ -201,21 +223,11 @@ class ConnectionPanel(QWidget):
         quick.setSpacing(4)
         quick.addWidget(self.quick_text)
         quick.addWidget(self.quick_help)
-        quick.addSpacing(2)
+        quick.addSpacing(6)
         quick.addWidget(self.quick, 0, Qt.AlignmentFlag.AlignVCenter)
-        # one row: [ ] Erase the whole flash before flashing (?)   Quick flash (?) [switch];
-        # when the column is too narrow for both, the switch goes to a row of its own (right
-        # aligned)
-        self._options = QHBoxLayout()
-        self._options.setSpacing(8)
-        self._options.addWidget(self._erase_box)
-        self._options.addStretch(1)
-        self._options.addWidget(self._quick_box)
-        self._wrapped_row = QWidget()
-        self._wrapped_row.hide()
-        self._wrapped = QHBoxLayout(self._wrapped_row)
-        self._wrapped.setContentsMargins(0, 0, 0, 0)
-        self._wrapped.addStretch(1)
+        quick.addStretch(1)
+        # two rows, both on the left, whatever the width: the erase box, then Quick flash;
+        # the erase box stays (disabled) without a firmware, so Quick flash never moves
         self.flash = button("", "primary")
         self._flash_text = QLabel()
         self._flash_text.setObjectName("flashtext")
@@ -230,23 +242,24 @@ class ConnectionPanel(QWidget):
         face.addStretch(1)
         for part in (self._flash_text, self._flash_key):
             part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setRange(0, 100)
-        self.progress_text = label(tr("Idle"), tone="2")
-        self.progress_pct = label("", tone="2")
-        action = QFrame()
+        self.progress = ProgressLine()
+        self.progress.set_idle(True)
+        self.progress_text = small(label(tr("Idle"), tone="2"))
+        self.progress_pct = small(label("", tone="2"))
+        action = self._action = QFrame()
         action.setObjectName("raction")
         action_layout = QVBoxLayout(action)
-        action_layout.setContentsMargins(12, 10, 12, 10)
-        action_layout.setSpacing(6)
+        action_layout.setContentsMargins(16, 12, 16, 12)
+        action_layout.setSpacing(8)
         action_layout.addWidget(self.hint)
-        action_layout.addLayout(self._options)
-        action_layout.addWidget(self._wrapped_row)
+        action_layout.addWidget(self._erase_box)
+        action_layout.addWidget(self._quick_box)
+        action_layout.addSpacing(2)
         action_layout.addWidget(self.flash)
-        action_layout.addSpacing(4)
+        action_layout.addSpacing(2)
         action_layout.addWidget(self.progress)
         progress_row = QHBoxLayout()
+        progress_row.setContentsMargins(0, 0, 0, 0)
         progress_row.addWidget(self.progress_text, 1)
         progress_row.addWidget(self.progress_pct)
         action_layout.addLayout(progress_row)
@@ -266,14 +279,23 @@ class ConnectionPanel(QWidget):
         self.erase_all.toggled.connect(self._erase_all_toggled)
         self.quick.toggled.connect(self.quick_toggled.emit)
         self.hint.dismissed.connect(self.hint_dismissed.emit)
+        bar = scroll.verticalScrollBar()
+        bar.valueChanged.connect(self._mark_scrolled)
+        bar.rangeChanged.connect(self._mark_scrolled)
         self.set_running(False)
 
     def apply_palette(self, p: Palette) -> None:
         self._palette = p
         self._paint_keys()
-        self.quick.set_colors(p.accent, p.line, p.panel, p.fg_3)
+        self.quick.set_colors(p.accent_fill, p.line_strong, "#FFFFFF", p.fg_dis)
+        self.progress.set_colors(p.sunken, p.accent, p.ok, p.bad)
         for mark in (self.erase_help, self.quick_help):
-            mark.setPixmap(icons.icon("circle-help", p.fg_3, 14).pixmap(14, 14))
+            mark.set_icon(icons.icon("circle-help", p.fg_3, 14, disabled_color=p.fg_dis))
+
+    def _mark_scrolled(self) -> None:
+        """The action area's top line is stronger while the list above it goes on below."""
+        bar = self._scroll.verticalScrollBar()
+        set_prop(self._action, "scrolled", "1" if bar.value() < bar.maximum() else "0")
 
     def set_quick(self, on: bool) -> None:
         """Show the Quick flash setting; changes come back as quick_toggled."""
@@ -365,14 +387,14 @@ class ConnectionPanel(QWidget):
                 tone="3",
                 wrap=True,
             )
-            note.setStyleSheet("font-size: 12px; margin-top: 8px;")
+            small(note).setContentsMargins(0, 8, 0, 0)
             self.identity.addWidget(note)
             return
         info = snapshot.info
         grid = QGridLayout()
-        grid.setContentsMargins(0, 8, 0, 0)
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(4)
+        grid.setContentsMargins(0, 10, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
         security = info.security
         enabled = [
             name
@@ -411,9 +433,8 @@ class ConnectionPanel(QWidget):
             ),
         ]
         for row, (key, widget) in enumerate(rows):
-            caption = label(tr(key), tone="3")
+            caption = small(label(tr(key), tone="3"))
             grid.addWidget(caption, row, 0, Qt.AlignmentFlag.AlignTop)
-            small(widget)
             if isinstance(widget, QLabel):
                 widget.setWordWrap(True)
             grid.addWidget(widget, row, 1)
@@ -432,18 +453,14 @@ class ConnectionPanel(QWidget):
         """None: a project is selected, nothing to flash."""
         clear_layout(self.checks)
         if items is None:
-            self.checks.addLayout(
-                _check(
-                    CheckItem(
-                        CheckState.LATER,
-                        N_("Select a firmware in the sidebar to run checks and flash."),
-                    ),
-                    "—",
+            items = [
+                CheckItem(
+                    CheckState.LATER,
+                    N_("Select a firmware in the sidebar to run checks and flash."),
                 )
-            )
-            return
+            ]
         for item in items:
-            self.checks.addLayout(_check(item, CHECK_TEXT[item.state]))
+            self.checks.addWidget(_check(item, self._palette))
 
     def set_hint(self, text: str, kind: str = "warn") -> None:
         """Shown above Flash until the user clicks it away (hint_dismissed)."""
@@ -453,38 +470,16 @@ class ConnectionPanel(QWidget):
         self.hint.fit_text()
         self.hint.setVisible(bool(text))
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self._fit_options()
-
-    def _fit_options(self) -> None:
-        """The Quick flash switch next to the erase box when both fit, else on a row of its
-        own below it (an English text in the narrowest column)."""
-        room = self.width() - 24  # the action frame's margins
-        need = self._quick_box.sizeHint().width()
-        if not self.erase_all.isHidden():
-            need += self._erase_box.sizeHint().width() + self._options.spacing()
-        wrap = need > room
-        target, other = (self._wrapped, self._options) if wrap else (self._options, self._wrapped)
-        if other.indexOf(self._quick_box) >= 0:
-            other.removeWidget(self._quick_box)
-            target.addWidget(self._quick_box)
-        self._wrapped_row.setVisible(wrap)
-
-    def wrapped(self) -> bool:
-        """Whether the Quick flash switch is on a row of its own."""
-        return self._wrapped.indexOf(self._quick_box) >= 0
-
-    def set_erase_all(self, checked: bool, enabled: bool, visible: bool) -> None:
-        """Show the selected firmware's erase_all; changes come back as erase_all_toggled."""
+    def set_erase_all(self, checked: bool, enabled: bool, firmware: bool = True) -> None:
+        """Show the selected firmware's erase_all; changes come back as erase_all_toggled.
+        Without a firmware (`firmware` False) the box stays in place, disabled, and its
+        tooltip says why."""
         self.erase_all.blockSignals(True)
         self.erase_all.setChecked(checked)
         self.erase_all.blockSignals(False)
-        self.erase_all.setEnabled(enabled and not self._running)
-        self.erase_all.setVisible(visible)
-        self.erase_help.setVisible(visible)
+        self.erase_all.setEnabled(enabled and firmware and not self._running)
+        self.erase_all.setToolTip(tr(ERASE_TIP) if firmware else tr(ERASE_NO_FIRMWARE))
         self._mark_erase_all()
-        self._fit_options()
 
     def _erase_all_toggled(self, checked: bool) -> None:
         self._mark_erase_all()
@@ -501,7 +496,7 @@ class ConnectionPanel(QWidget):
         if running:
             self._flash_text.setText(tr("Cancel"))
             self._keys = ("Esc",)
-            self.flash.setProperty("kind", "danger")
+            self.flash.setProperty("kind", "running")
             self.flash.setEnabled(True)
         else:
             self._flash_text.setText(tr("Flash"))
@@ -527,23 +522,24 @@ class ConnectionPanel(QWidget):
     def _paint_keys(self) -> None:
         """The shortcut on the Flash button as key icons, in the button's text colour."""
         p = self._palette
-        if p is None:
-            return
-        enabled = p.accent_fg if self.flash.isEnabled() else p.fg_3
-        color = "#ffffff" if self._running else enabled
+        enabled = p.accent_on if self.flash.isEnabled() else p.disabled_fg
+        color = p.content if self._running else enabled
         self._flash_key.setPixmap(keys_pixmap(self._keys, color))
 
     def show_progress(self, percent: int, text: str) -> None:
+        self.progress.set_result("")
         self.progress.setValue(percent)
+        self.progress.set_idle(not percent and not self._running)
         self.progress_text.setText(tr(text))
         self.progress_pct.setText(f"{percent}%" if percent or self._running else "")
 
 
-def _row(caption: str, widget: QWidget) -> QHBoxLayout:
+def _row(caption: str, widget: QWidget, width: int) -> QHBoxLayout:
+    """`caption` in a column `width` wide (the wider of the captions in this language)."""
     row = QHBoxLayout()
-    row.setSpacing(6)
+    row.setSpacing(8)
     text = label(caption, tone="3")
-    text.setFixedWidth(52)
+    text.setFixedWidth(width)
     row.addWidget(text)
     row.addWidget(widget, 1)
     return row
@@ -552,24 +548,40 @@ def _row(caption: str, widget: QWidget) -> QHBoxLayout:
 def _section(layout: QVBoxLayout) -> QWidget:
     frame = QFrame()
     frame.setObjectName("section")
-    layout.setContentsMargins(12, 10, 12, 10)
+    layout.setContentsMargins(16, 14, 16, 14)
     frame.setLayout(layout)
     return frame
 
 
-def _check(item: CheckItem, state_text: str) -> QHBoxLayout:
-    row = QHBoxLayout()
+CHECK_COLORS = {
+    CheckState.PASS: "ok",
+    CheckState.WARN: "warn",
+    CheckState.REFUSE: "bad",
+    CheckState.LATER: "fg_3",
+}
+
+
+def _check(item: CheckItem, p: Palette) -> QWidget:
+    """One check: its state as an icon, the title and the detail under it. A refusal has a
+    tinted background. The state's word (PASS, WARN…) is the tooltip and accessible name."""
+    box = QFrame()
+    box.setObjectName("checkrow")
+    box.setProperty("state", item.state.value)
+    row = QHBoxLayout(box)
+    row.setContentsMargins(6, 5, 6, 5)
     row.setSpacing(8)
-    pill = QLabel(state_text)
-    pill.setProperty("check", item.state.value)
-    pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    row.addWidget(pill, 0, Qt.AlignmentFlag.AlignTop)
+    mark = IconLabel(16)
+    mark.set_icon(icons.icon(CHECK_ICONS[item.state], getattr(p, CHECK_COLORS[item.state]), 16))
+    word = CHECK_TEXT[item.state]
+    mark.setToolTip(word)
+    mark.setAccessibleName(word)
+    box.setAccessibleName(f"{word}: {tr(item.title)}")
+    row.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
     text = QVBoxLayout()
     text.setSpacing(1)
-    title = label(tr(item.title), tone="2", wrap=True)
-    small(title)
-    # the first line sits level with the pill: same height, text centred in it
-    title.setMinimumHeight(pill.sizeHint().height())
+    title = label(tr(item.title), wrap=True)
+    # the first line sits level with the icon: as high as it, text centred in it
+    title.setMinimumHeight(mark.height())
     title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     text.addWidget(title)
     if item.detail:
@@ -577,7 +589,7 @@ def _check(item: CheckItem, state_text: str) -> QHBoxLayout:
         small(detail)
         text.addWidget(detail)
     row.addLayout(text, 1)
-    return row
+    return box
 
 
 def _chip_text(info: InfoEvent) -> str:

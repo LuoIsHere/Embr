@@ -1,5 +1,6 @@
 """The Parameters tab: name, notes, flash and reset settings, build directory."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -27,6 +28,7 @@ from embr.core.firmware.store import ReadOnlyError
 from embr.core.flasher.plan import AFTER_MODES, BEFORE_MODES
 from embr.i18n import N_, tr
 from embr.ui.owner import Owner
+from embr.ui.theme import FORM_WIDTH
 from embr.ui.widgets import (
     browse_row,
     button,
@@ -36,10 +38,14 @@ from embr.ui.widgets import (
     label,
     limit_name,
     small,
-    tag,
     titled_box,
 )
 
+FROM_IDF_BUILD = N_("From the build: flasher_args.json")
+FROM_PIO_BUILD = N_("From the build: bootloader image header")
+KEEP_FROM_BUILD = N_("keep: the header could not be read; the image is flashed as built")
+JOB_RUNNING = N_("Available when the running job has finished")
+NEWER_EMBR = N_("created by a newer Embr")
 KEEP_ELF = N_("Keep the ELF file with each version")
 KEEP_ELF_NOTE = N_(
     "For decoding crash backtraces; adds the ELF size (often several MB) to each version."
@@ -53,13 +59,16 @@ class ParamsTab(QWidget):
         self._firmware: Firmware | None = None
         self.grid = QGridLayout()
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(12)
-        self.grid.setVerticalSpacing(8)
-        self.grid.setColumnMinimumWidth(0, 150)
+        self.grid.setHorizontalSpacing(16)
+        self.grid.setVerticalSpacing(12)
+        self.grid.setColumnMinimumWidth(0, 140)
         self.grid.setColumnStretch(1, 1)
+        form = QWidget()
+        form.setMaximumWidth(FORM_WIDTH)  # the form stays on the left in a wide window
+        form.setLayout(self.grid)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self.grid)
+        layout.addWidget(form)
         self.extra = QVBoxLayout()
         layout.addLayout(self.extra)
         layout.addStretch(1)
@@ -80,6 +89,7 @@ class ParamsTab(QWidget):
         clear_layout(self.extra)
         locked = self._owner.is_locked(firmware.id) or firmware.read_only
         editable: frozenset[str] = frozenset() if locked else editable_params(firmware)
+        self._reasons = _reasons(firmware, self._owner.is_locked(firmware.id))
         self._row = 0
         name = limit_name(QLineEdit(firmware.name))
         name.setMaximumWidth(420)
@@ -313,12 +323,23 @@ class ParamsTab(QWidget):
 
     def _chip(self, firmware: Firmware) -> QWidget:
         mcus = firmware_mcus(self._owner.context, firmware)
-        return _derived(", ".join(m.label for m in mcus) or "—")
+        return label(", ".join(m.label for m in mcus) or "—", tone="2")
 
     def _flash(self, firmware: Firmware, editable: bool) -> QWidget:
         flash = firmware.flash
         if not editable:
-            return _derived(f"{flash.mode} / {flash.freq} / {flash.size}")
+            widget = QWidget()
+            row = QHBoxLayout(widget)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(6)
+            for name, value in (
+                ("flash_mode", flash.mode),
+                ("flash_freq", flash.freq),
+                ("flash_size", flash.size),
+            ):
+                row.addWidget(self._fixed(name, value))
+            row.addStretch(1)
+            return widget
         chips = {m.chip for m in firmware_mcus(self._owner.context, firmware)}
         chip = chipinfo.get_chip(chips.pop()) if len(chips) == 1 else None
         freqs = (
@@ -350,13 +371,25 @@ class ParamsTab(QWidget):
         self, firmware: Firmware, name: str, options: tuple[str, ...], value: str, editable: bool
     ) -> QWidget:
         if not editable:
-            return _derived(value)
+            return _left(self._fixed(name, value))
         combo = QComboBox()
         combo.addItems(list(options))
         combo.setCurrentText(value)
         combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         combo.activated.connect(lambda: self._set(name, combo.currentText()))
         return _left(combo) if name in ("before", "after") else combo
+
+    def _fixed(self, name: str, value: str) -> QComboBox:
+        """A value that cannot be changed now: a disabled drop-down holding it, its tooltip
+        saying why (see _reasons())."""
+        combo = QComboBox()
+        combo.addItem(value)
+        combo.setEnabled(False)
+        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        reason = self._reasons(name, value)
+        combo.setToolTip(reason)
+        combo.setAccessibleDescription(reason)
+        return combo
 
     def _set_notes(self, text: str) -> None:
         self._set("notes", text)
@@ -415,15 +448,23 @@ def _target_text(target: str, pio: bool) -> str:
     return tr(f"platformio.ini target {name}") if pio else tr(f"sdkconfig target {name}")
 
 
-def _derived(text: str) -> QWidget:
-    widget = QWidget()
-    row = QHBoxLayout(widget)
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(6)
-    row.addWidget(label(text, tone="2"))
-    row.addWidget(tag(tr("derived"), "gray"))
-    row.addStretch(1)
-    return widget
+def _reasons(firmware: Firmware, locked: bool) -> Callable[[str, str], str]:
+    """Why a parameter cannot be changed now, as a function of (name, value): it comes from
+    the build (before anything else: that holds whatever else is going on), the firmware was
+    created by a newer Embr, or a job that uses it is running."""
+    from_build = editable_params(firmware)
+
+    def reason(name: str, value: str) -> str:
+        if name not in from_build:
+            if firmware.source == Source.PIO_BUILD:
+                text = tr(FROM_PIO_BUILD)
+                return f"{text}\n{tr(KEEP_FROM_BUILD)}" if value == "keep" else text
+            return tr(FROM_IDF_BUILD)
+        if firmware.read_only:
+            return tr(NEWER_EMBR)
+        return tr(JOB_RUNNING) if locked else ""
+
+    return reason
 
 
 def _left(widget: QWidget) -> QWidget:

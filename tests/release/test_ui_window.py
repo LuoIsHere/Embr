@@ -26,7 +26,6 @@ from embr.i18n import Language, tr
 
 Start = Callable[..., kit.EmbrApp]
 pytestmark = pytest.mark.usefixtures("watchdog")
-PLUS = chr(0xFF0B)
 
 
 def _ini(root: Path) -> configparser.RawConfigParser:
@@ -322,10 +321,8 @@ def test_narrow_window_and_sidebar(
     _drag_handle(window, 1, -400)  # the sidebar to its narrowest
     kit.pump(200)
     new = window.sidebar_panel.new_button
-    full = tr(f"{PLUS} New   firmware · project")
-    if new.fontMetrics().horizontalAdvance(full) > new.width() - 26 and new.text() != tr(
-        f"{PLUS} New"
-    ):
+    full = tr("New   firmware · project")
+    if new.fontMetrics().horizontalAdvance(full) > new.width() - 40 and new.text() != tr("New"):
         problems.append(
             f"narrow sidebar: New button reads {new.text()!r} (sidebar {window.sidebar_panel.width()} px)"  # noqa: E501
         )

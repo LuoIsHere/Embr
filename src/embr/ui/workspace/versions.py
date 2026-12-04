@@ -39,6 +39,9 @@ from embr.ui.workspace.entries import NOTE_MIN_WIDTH, ROW_PX
 COLUMN_WIDTHS = "version_columns"
 """settings.ini [ui]: widths the user dragged the version columns to, 0 = fit."""
 NAME, CREATED, GIT, APP, FRAMEWORK, ORIGIN, CHANGES, FLASHED = range(1, 9)
+NAME_WIDTH = (160, 300)
+"""Narrowest and widest the Name column is fitted to (the user may drag it past either)."""
+RULES_WIDTH = 640
 NOTE, PINNED = 9, 10
 _DRAGGABLE = tuple(range(NAME, NOTE))
 """Name to Flashed; Note takes what is left, # and Pinned keep their width."""
@@ -159,8 +162,11 @@ class VersionsTab(QWidget):
         self.clean_button.clicked.connect(self._clean_clicked)
         top = QHBoxLayout()
         top.setSpacing(12)
-        top.addWidget(self.rules, 1)
+        # the rules as wide as their text (at most RULES_WIDTH), the button right after them
+        self.rules.setMaximumWidth(RULES_WIDTH)
+        top.addWidget(self.rules)
         top.addWidget(self.clean_button, 0, Qt.AlignmentFlag.AlignTop)
+        top.addStretch(1)
         self.empty = label(tr("No versions yet."), tone="3")
         self.footer = small(label("", tone="3"))
         layout = QVBoxLayout(self)
@@ -403,7 +409,9 @@ class VersionsTab(QWidget):
                 continue
             content = self.table.sizeHintForColumn(column)
             widths[column] = max(header.sectionSizeHint(column), content)
-        widths[NAME] = max(widths[NAME], self._name_width())
+        # the name's own width within NAME_WIDTH (a dragged width is not held to it)
+        low, high = NAME_WIDTH
+        widths[NAME] = min(max(widths[NAME], self._name_width(), low), high)
         widths.update(self._chosen)
         spare = self.table.viewport().width() - sum(widths.values()) - NOTE_MIN_WIDTH
         order = sorted(_GIVE_WAY, key=lambda pair: pair[0] in self._chosen)

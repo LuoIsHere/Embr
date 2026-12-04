@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QLineEdit,
     QPlainTextEdit,
-    QSplitter,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -42,19 +41,19 @@ from embr.core.logs import HEADER_PREFIX
 from embr.core.storage.documents import DamagedDocument
 from embr.core.versions import Version
 from embr.i18n import tr
-from embr.ui import dialogs
+from embr.ui import dialogs, motion
 from embr.ui.adapters import explorer
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.adapters.jobs import MainThreadDispatcher
 from embr.ui.adapters.ports import PortMonitor
 from embr.ui.connection import ConnectionPanel
-from embr.ui.frame import FrameWindow
+from embr.ui.frame import FrameWindow, LineSplitter
 from embr.ui.icons import app_icon
 from embr.ui.log_panel import LOG_HEIGHT, LogPanel
 from embr.ui.project_view import ProjectView
 from embr.ui.sidebar import PLUS, Sidebar
 from embr.ui.theme import Palette
-from embr.ui.widgets import label
+from embr.ui.widgets import IconLabel, label
 from embr.ui.window.actions import LibraryActions
 from embr.ui.window.appearance import Appearance
 from embr.ui.window.autobackup import AutoBackup
@@ -116,14 +115,17 @@ class EmbrWindow(FrameWindow):
         self.project_view = ProjectView(self)
         self.empty_view = QWidget()
         empty = QVBoxLayout(self.empty_view)
-        empty.setContentsMargins(14, 14, 14, 14)
-        empty.addWidget(
-            label(
-                tr(f"Create a firmware or a project with {PLUS} New in the sidebar."),
-                tone="3",
-            )
+        empty.setContentsMargins(16, 16, 16, 16)
+        empty.setSpacing(12)
+        self.empty_icon = IconLabel(32)
+        hint = label(
+            tr(f"Create a firmware or a project with {PLUS} New in the sidebar."), tone="3"
         )
-        empty.addStretch(1)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty.addStretch(1)  # above the middle: a third of the room above, two below
+        empty.addWidget(self.empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty.addWidget(hint)
+        empty.addStretch(2)
         self.pages = QStackedWidget()
         for page in (self.firmware_view, self.project_view, self.empty_view):
             self.pages.addWidget(page)
@@ -136,8 +138,8 @@ class EmbrWindow(FrameWindow):
         center_layout.addWidget(self.pages, 1)
         self.workspace = center
         self.log_panel = LogPanel()
-        self.center_split = QSplitter(Qt.Orientation.Vertical)
-        self.center_split.setHandleWidth(7)
+        self.center_split = LineSplitter(Qt.Orientation.Vertical)
+        self.center_split.setHandleWidth(6)
         self.center_split.setChildrenCollapsible(False)
         self.center_split.addWidget(center)
         self.center_split.addWidget(self.log_panel)
@@ -146,7 +148,7 @@ class EmbrWindow(FrameWindow):
         self.connection = ConnectionPanel()
         self.set_panels(self.sidebar_panel, self.center_split, self.connection)
         self.ports = PortMonitor(parent=self)
-        self.native_event_hook = self.ports.handle_native_event
+        self.native_event_hooks += [self.ports.handle_native_event, motion.handle_native_event]
 
         self.sidebar_panel.firmware_selected.connect(self.select_firmware)
         self.sidebar_panel.project_selected.connect(self.select_project)

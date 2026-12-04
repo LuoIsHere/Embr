@@ -2,7 +2,6 @@
 
 import html
 
-from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -15,44 +14,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from embr.core.firmware.model import Firmware
 from embr.core.flasher.plan import AFTER_MODES, BEFORE_MODES
 from embr.core.project import DuplicateGroupError, Project, ProjectDefaults
 from embr.i18n import tr
 from embr.ui import dialogs
 from embr.ui.owner import Owner
-from embr.ui.sidebar import chips_text
+from embr.ui.theme import FORM_WIDTH
 from embr.ui.widgets import (
-    ClickRow,
     button,
     clear_layout,
     field_caption,
     label,
     limit_name,
     small,
-    tag,
-    titled_box,
     warning_label,
 )
 from embr.ui.workspace import NotesEdit
-
-
-class FirmwareLink(ClickRow):
-    clicked = Signal(str)
-
-    def __init__(self, firmware: Firmware, chips: tuple[str, ...]) -> None:
-        super().__init__()
-        self._id = firmware.id
-        self.pressed.connect(lambda: self.clicked.emit(self._id))
-        row = QHBoxLayout(self)
-        row.setContentsMargins(4, 6, 4, 6)
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        text.addWidget(label(firmware.name))
-        text.addWidget(label(firmware.notes or "", tone="3"))
-        row.addLayout(text, 1)
-        if chips:
-            row.addWidget(tag(chips_text(chips), "gray"))
 
 
 class ProjectView(QScrollArea):
@@ -65,8 +42,8 @@ class ProjectView(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         holder = QWidget()
         self.content = QVBoxLayout(holder)
-        self.content.setContentsMargins(14, 10, 14, 14)
-        self.content.setSpacing(12)
+        self.content.setContentsMargins(16, 12, 16, 16)
+        self.content.setSpacing(16)
         self.setWidget(holder)
 
     def show_project(self, project_id: str) -> None:
@@ -74,9 +51,10 @@ class ProjectView(QScrollArea):
         self._project = project
         clear_layout(self.content)
         grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(8)
-        grid.setColumnMinimumWidth(0, 150)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(12)
+        grid.setColumnMinimumWidth(0, 140)
         grid.setColumnStretch(1, 1)
         self._grid, self._row = grid, 0
         self._fields: list[QWidget] = []
@@ -89,8 +67,10 @@ class ProjectView(QScrollArea):
         self._add(tr("Notes"), notes)
         self._add(tr("Defaults for new firmware"), self._defaults(project))
         self._add(tr("Groups"), self._groups(project))
-        self.content.addLayout(grid)
-        self.content.addWidget(self._firmware_box(project))
+        form = QWidget()
+        form.setMaximumWidth(FORM_WIDTH)  # the form stays on the left in a wide window
+        form.setLayout(grid)
+        self.content.addWidget(form)
         export = button(tr("Export project…"))
         export.clicked.connect(lambda: self._owner.export_project(project_id))
         delete = button(tr("Delete project…"))
@@ -172,6 +152,7 @@ class ProjectView(QScrollArea):
                 "existing firmware"
             ),
             tone="3",
+            wrap=True,
         )
         small(note)
         column.addWidget(note)
@@ -227,35 +208,6 @@ class ProjectView(QScrollArea):
         row.addWidget(count)
         row.addStretch(1)
         return row
-
-    def _firmware_box(self, project: Project) -> QWidget:
-        members = self._owner.library.project_firmware(project.id)
-        frame, layout = titled_box(tr(f"Firmware in this project ({len(members)})"))
-        inner = QVBoxLayout()
-        inner.setContentsMargins(10, 4, 10, 0)
-        inner.setSpacing(0)
-        groups = [*project.devices, ""]
-        for group in groups:
-            listed = [
-                f
-                for f in members
-                if f.device == group or (not group and f.device not in project.devices)
-            ]
-            if not group and not listed:
-                continue
-            caption = label(group or tr("Ungrouped"), tone="2" if group else "3")
-            caption.setStyleSheet("font-size: 12px; font-weight: 600; margin-top: 8px;")
-            inner.addWidget(caption)
-            if not listed:
-                inner.addWidget(label(tr("(empty)"), tone="3"))
-            for firmware in listed:
-                link = FirmwareLink(firmware, self._owner.library.mcu_labels(firmware))
-                link.clicked.connect(self._owner.select_firmware)
-                inner.addWidget(link)
-        if not members and not project.devices:
-            inner.addWidget(label(tr("(none)"), tone="3"))
-        layout.addLayout(inner)
-        return frame
 
     # ---- edits ------------------------------------------------------------------------
 

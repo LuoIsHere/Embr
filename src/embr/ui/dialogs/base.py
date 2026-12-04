@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -24,7 +24,8 @@ from embr.ui.widgets import button, label, limit_name
 
 
 class Dialog(QDialog):
-    """Title, body widgets, Cancel / OK buttons on the right."""
+    """Body widgets, Cancel / OK buttons on the right. The title is the window's own (the
+    system title bar), not repeated in the content."""
 
     def __init__(
         self, parent: QWidget | None, title: str, ok: str = "OK", *, danger: bool = False
@@ -37,21 +38,19 @@ class Dialog(QDialog):
         self.body.setSpacing(8)
         self.check: Callable[[], bool] = lambda: True
         """Input check run by validate()."""
-        heading = QLabel(title)
-        heading.setStyleSheet("font-size: 15px; font-weight: 600;")
         self.ok = button(ok, "danger-small" if danger else "accent-small")
         self.cancel = button(tr("Cancel"))
         self.ok.setDefault(True)
         self.ok.clicked.connect(self._accept)
         self.cancel.clicked.connect(self.reject)
         actions = QHBoxLayout()
+        actions.setSpacing(8)
         actions.addStretch(1)
         actions.addWidget(self.cancel)
         actions.addWidget(self.ok)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-        layout.addWidget(heading)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(16)
         layout.addLayout(self.body)
         layout.addLayout(actions)
 
@@ -97,6 +96,14 @@ class Dialog(QDialog):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.fit()
+
+    def event(self, event: QEvent) -> bool:
+        """A part shown or hidden while the dialog is open: the height follows (else a
+        hidden row leaves its space as a gap, a shown one is squeezed)."""
+        result = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest and self.isVisible():
+            self.fit()
+        return result
 
     def validate(self) -> bool:
         """Override (or set `check`) to keep the dialog open on bad input."""

@@ -15,7 +15,17 @@ from PySide6.QtWidgets import QApplication
 from embr.app.context import open_context
 from embr.core.storage.paths import AppPaths, prepare
 from embr.i18n import Language, current, set_language
+from embr.ui import motion
 from embr.ui.window import EmbrWindow
+
+
+@pytest.fixture(autouse=True)
+def no_animations() -> Iterator[None]:
+    """Animations off: a test reads the end state right after an action. A test of an
+    animation turns them on itself."""
+    motion.set_override(False)
+    yield
+    motion.set_override(None)
 
 
 @pytest.fixture(scope="module")

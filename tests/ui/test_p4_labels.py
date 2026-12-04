@@ -1,5 +1,5 @@
-"""A tracking ESP32-P4 v3 firmware reads the same everywhere: the sidebar, the project page
-and the header. Driven offscreen on a real window."""
+"""A tracking ESP32-P4 v3 firmware reads the same in the sidebar and the header. Driven
+offscreen on a real window."""
 
 import shutil
 from pathlib import Path
@@ -37,10 +37,3 @@ def test_the_sidebar_and_header_agree(window: EmbrWindow, tmp_path: Path) -> Non
     assert LABEL in _sidebar_texts(window, firmware_id)
     assert LABEL in [w.text() for w in window.header.findChildren(QLabel)]
 
-
-def test_the_project_page_agrees(window: EmbrWindow, tmp_path: Path) -> None:
-    project = window.library.create_project("Station")
-    _import(window, tmp_path, project.id)
-    window.select_project(project.id)
-
-    assert any(LABEL in w.text() for w in window.project_view.findChildren(QLabel))

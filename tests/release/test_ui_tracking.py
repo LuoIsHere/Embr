@@ -134,10 +134,13 @@ def test_import_idf_build(
     ui.open_tab(window, "Parameters")
     facts = ui.param_texts(window, "Build folder")
     assert any(str(build) in t for t in facts) and any(tr("exists") in t for t in facts), facts
-    flash = ui.param_texts(window, "Flash mode / freq / size")
-    assert tr("derived") in flash and not ui.param_combos(window, "Flash mode / freq / size")
-    before = ui.param_texts(window, "Reset before")
-    assert "default-reset" in before and tr("derived") in before, before
+    # read from the build: shown in disabled drop-downs whose tooltip names the source
+    flash = ui.param_combos(window, "Flash mode / freq / size")
+    assert len(flash) == 3 and not any(c.isEnabled() for c in flash)
+    assert all("flasher_args.json" in c.toolTip() for c in flash)
+    before = ui.param_combos(window, "Reset before")
+    assert [c.currentText() for c in before] == ["default-reset"], before
+    assert not before[0].isEnabled() and "flasher_args.json" in before[0].toolTip()
     ui.open_tab(window, "Entries")
 
     loose = Path(

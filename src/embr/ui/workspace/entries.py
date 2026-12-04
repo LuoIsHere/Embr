@@ -52,6 +52,7 @@ from embr.ui.widgets import (
     elided,
     label,
     plain_table,
+    small,
     tag,
 )
 from embr.ui.workspace.header import crumb
@@ -93,6 +94,8 @@ CELL_TAG_GAP = 4
 """Entry table: before each status tag in an address cell."""
 ROW_PX = 36
 """Height of an entries row."""
+NAME_WIDTH = (160, 360)
+"""Narrowest and widest the Name column is fitted to (the user may drag it past either)."""
 _DRAGGABLE = (1, 2, 3, 4, 5, 6)
 """Address to Image requires; Note takes what is left."""
 _MIN_COLUMN = 40
@@ -176,16 +179,17 @@ class EntriesTab(QWidget):
         )
         self.add_row = add_row = QFrame()
         add_row.setObjectName("addrow")
-        add_row.setFixedHeight(44)
+        add_row.setFixedHeight(40)
         row_layout = QHBoxLayout(add_row)
-        row_layout.setContentsMargins(6, 0, 6, 0)
-        row_layout.addWidget(self.add_button, 1)
-        self.from_build = label(tr("Entries come from the build folder"), tone="3")
-        self.from_build.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+        row_layout.addWidget(self.add_button)
+        self.from_build = small(label(tr("Entries come from the build folder"), tone="3"))
         self.from_build.setToolTip(
             tr("To add files, archive this version (⋯ menu) or create a fixed firmware")
         )
-        row_layout.addWidget(self.from_build, 1)
+        row_layout.addWidget(self.from_build)
+        row_layout.addStretch(1)
         self.backup_button = button(tr(BACK_UP), "ibtn")
         self.backup_button.setProperty("seg", "left")
         self.backup_button.clicked.connect(lambda: owner.firmware_action("backup"))
@@ -323,7 +327,9 @@ class EntriesTab(QWidget):
         header = self.table.horizontalHeader()
         widest = tr(f"auto ({MCU_WIDEST})")
         mcu = self.table.fontMetrics().horizontalAdvance(widest) + 34  # frame, arrow
-        widths = {0: 28, 1: ADDRESS_PX + self._widest_tags(), 2: mcu, 3: self._name_width()}
+        low, high = NAME_WIDTH  # the name's own width within these (not a dragged width)
+        name = min(max(self._name_width(), low), high)
+        widths = {0: 28, 1: ADDRESS_PX + self._widest_tags(), 2: mcu, 3: name}
         for column in (4, 5, 6):
             # a hidden section's size hint is 0, which would show the column again on the
             # next fit and hide it after that (columns jumping while the window is resized)

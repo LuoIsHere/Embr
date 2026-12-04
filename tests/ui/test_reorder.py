@@ -11,7 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QTreeWidgetItem
 
 from embr.core.project import PROJECT_SCHEMA_VERSION
-from embr.ui import reorder
+from embr.ui import motion, reorder
 from embr.ui.reorder import Block, Slide
 from embr.ui.sidebar import SEARCH_DELAY_MS, FirmwareTree
 from embr.ui.window import EmbrWindow
@@ -58,17 +58,24 @@ def test_moved_and_slots() -> None:
 
 
 def test_a_slide_eases_and_restarts_from_where_it_is() -> None:
+    motion.set_override(True)
     now = [0.0]
     slide = Slide(0, lambda: now[0])
     slide.go(100)
     assert slide.moving() and slide.now() == 0
-    now[0] = reorder.ANIMATION_MS / 2000  # halfway in time: OutCubic is past the middle
+    now[0] = motion.DRAG / 2000  # halfway in time: OutCubic is past the middle
     halfway = slide.now()
     assert 50 < halfway < 100
     slide.go(0)  # turned back: starts from where it is, no jump
     assert slide.now() == pytest.approx(halfway)
-    now[0] += reorder.ANIMATION_MS / 1000
+    now[0] += motion.DRAG / 1000
     assert slide.now() == 0 and not slide.moving()
+
+
+def test_a_slide_jumps_while_animations_are_off() -> None:
+    slide = Slide(0, lambda: 0.0)
+    slide.go(100)
+    assert slide.now() == 100 and not slide.moving()
 
 
 # ---- the sidebar ------------------------------------------------------------------------
@@ -407,7 +414,7 @@ def test_a_selected_row_off_screen_keeps_its_colour(window: EmbrWindow) -> None:
     above = sum(tree.indexRowSizeHint(tree.indexFromItem(r)) for r in rows if r is not None)
     picture = sort.overlay._pictures[block.key].toImage()
     colour = picture.pixelColor(8, above + 4).name()
-    assert colour == window.palette.sel.lower()
+    assert colour == window.palette.accent_soft.lower()
     _mouse(tree, QEvent.Type.MouseButtonRelease, QPoint(-5, -5), held=False)
 
 

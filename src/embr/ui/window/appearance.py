@@ -3,10 +3,11 @@
 from typing import TYPE_CHECKING
 
 import esptool
-from PySide6.QtCore import QLocale, QPoint
+from PySide6.QtCore import QLocale, QPoint, Qt
 from PySide6.QtGui import (
     QActionGroup,
     QColor,
+    QGuiApplication,
     QPalette,
 )
 from PySide6.QtWidgets import (
@@ -16,10 +17,11 @@ from PySide6.QtWidgets import (
 )
 
 from embr.i18n import N_, SETTINGS_KEY, Language, current, effective, tr
-from embr.ui import dialogs
+from embr.ui import dialogs, icons
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.adapters.scheme import SchemeWatcher
 from embr.ui.adapters.settings import stored_language
+from embr.ui.style import EmbrStyle
 from embr.ui.theme import Palette, load_fonts, palette, style_sheet, ui_font
 
 if TYPE_CHECKING:
@@ -27,30 +29,37 @@ if TYPE_CHECKING:
 
 
 def apply_theme(app: QApplication, p: Palette) -> None:
-    app.setStyle("Fusion")
-    load_fonts()
-    app.setFont(ui_font())
+    """Colours of `p` for the whole application. The style and the fonts are set the first
+    time only: setting them again re-polishes every widget, which a theme change does not
+    need (it changes colours alone)."""
+    style = app.style()
+    if not isinstance(style, EmbrStyle):
+        style = EmbrStyle()
+        app.setStyle(style)
+        load_fonts()
+        app.setFont(ui_font())
+    style.palette_tokens = p
     qp = QPalette()
     for role, color in (
-        (QPalette.ColorRole.Window, p.panel),
-        (QPalette.ColorRole.Base, p.panel),
-        (QPalette.ColorRole.AlternateBase, p.panel_2),
-        (QPalette.ColorRole.Button, p.panel),
+        (QPalette.ColorRole.Window, p.content),
+        (QPalette.ColorRole.Base, p.content),
+        (QPalette.ColorRole.AlternateBase, p.chrome),
+        (QPalette.ColorRole.Button, p.content),
         (QPalette.ColorRole.Text, p.fg),
         (QPalette.ColorRole.WindowText, p.fg),
         (QPalette.ColorRole.ButtonText, p.fg),
-        (QPalette.ColorRole.PlaceholderText, p.fg_3),
-        (QPalette.ColorRole.Highlight, p.accent),
-        (QPalette.ColorRole.HighlightedText, p.accent_fg),
-        (QPalette.ColorRole.ToolTipBase, p.panel),
+        (QPalette.ColorRole.PlaceholderText, p.fg_dis),
+        (QPalette.ColorRole.Highlight, p.accent_soft),
+        (QPalette.ColorRole.HighlightedText, p.fg),
+        (QPalette.ColorRole.ToolTipBase, p.raised),
         (QPalette.ColorRole.ToolTipText, p.fg),
-        (QPalette.ColorRole.Mid, p.line),
-        (QPalette.ColorRole.Midlight, p.line_2),
+        (QPalette.ColorRole.Mid, p.line_strong),
+        (QPalette.ColorRole.Midlight, p.line),
         (QPalette.ColorRole.Link, p.accent),
     ):
         qp.setColor(role, QColor(color))
-    qp.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(p.fg_3))
-    qp.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor(p.fg_3))
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+        qp.setColor(QPalette.ColorGroup.Disabled, role, QColor(p.fg_dis))
     app.setPalette(qp)
     app.setStyleSheet(style_sheet(p))
 
@@ -80,6 +89,7 @@ class Appearance:
         self._theme = ui_settings.load_choice(settings, "theme", THEMES, "system")
         self._language = stored_language(settings)
         self._language_dialog: dialogs.Dialog | None = None
+        self._force_scheme()
         self.palette = palette(self._dark())
         self._scheme.changed.connect(self._scheme_changed)
 
@@ -124,6 +134,14 @@ class Appearance:
             self.apply_palette()
             self._window.changed()
 
+    def _force_scheme(self) -> None:
+        """A chosen light or dark theme is also the application's colour scheme, so the
+        system title bars of dialogs match it; "system" leaves the scheme to Windows."""
+        scheme = {"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}.get(
+            self._theme, Qt.ColorScheme.Unknown
+        )
+        QGuiApplication.styleHints().setColorScheme(scheme)
+
     def _dark(self) -> bool:
         return self._scheme.dark if self._theme == "system" else self._theme == "dark"
 
@@ -132,6 +150,7 @@ class Appearance:
         settings.ini."""
         self._theme = mode
         ui_settings.save_choice(self._window.context.settings, "theme", mode)
+        self._force_scheme()
         self.palette = palette(self._dark())
         self.apply_palette()
         self._window.changed()
@@ -168,7 +187,16 @@ class Appearance:
         app = QApplication.instance()
         if isinstance(app, QApplication):
             apply_theme(app, self.palette)
-        self._window.topbar.apply_palette(self.palette)
+        p = self.palette
+        window = self._window
+        window.topbar.apply_palette(p)
+        window.cmdbar.apply_palette(p)
+        window.header.apply_palette(p)
+        window.firmware_view.apply_palette(p)
+        window.empty_icon.set_icon(icons.icon("cpu", p.fg_dis, 32))
+        window.columns.set_colors({1: (p.chrome, p.content), 2: (p.content, p.content)},
+                                  p.line, p.line_strong)
+        window.center_split.set_colors({1: (p.content, p.log_bg)}, p.line, p.line_strong)
         self._window.sidebar_panel.apply_palette(self.palette)
         self._window.connection.apply_palette(self.palette)
         self._window.log_panel.apply_palette(self.palette)

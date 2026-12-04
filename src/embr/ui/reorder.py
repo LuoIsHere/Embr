@@ -3,7 +3,7 @@
 No QDrag: the sidebar handles the mouse itself. When a drag starts, each block (a project
 with its rows, or a group with its firmware) is grabbed as a picture and drawn by an overlay
 on the tree's viewport, over the real rows. The dragged block follows the mouse and the
-others slide (OUT_CUBIC, ANIMATION_MS) to leave a gap where it would land. On release the
+others slide (motion.OUT over motion.DRAG ms) to leave a gap where it would land. On release the
 overlay goes and the tree is rebuilt in the new order. Positions are kept in content
 coordinates, so the overlay follows when the list scrolls under it.
 
@@ -18,7 +18,8 @@ from PySide6.QtCore import QEasingCurve, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
-ANIMATION_MS = 150
+from embr.ui import motion
+
 EDGE = 28
 """Height of the zone at the top and bottom of the list that scrolls it during a drag."""
 SCROLL_STEP = 10
@@ -112,8 +113,11 @@ class Slide:
         self._start = self._clock()
 
     def now(self) -> float:
-        done = min(1.0, (self._clock() - self._start) * 1000 / ANIMATION_MS)
-        eased = QEasingCurve(QEasingCurve.Type.OutCubic).valueForProgress(done)
+        length = motion.duration(motion.DRAG)
+        if length <= 0:
+            return self._to
+        done = min(1.0, (self._clock() - self._start) * 1000 / length)
+        eased = QEasingCurve(motion.OUT).valueForProgress(done)
         return self._from + (self._to - self._from) * eased
 
     def moving(self) -> bool:

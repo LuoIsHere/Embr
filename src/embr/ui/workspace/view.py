@@ -3,7 +3,6 @@
 import html
 
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QScrollArea,
@@ -19,9 +18,8 @@ from embr.core.firmware.tracking import ChangeKind, EntryMark, ResolveState
 from embr.core.versions import Version
 from embr.i18n import N_, tr
 from embr.ui.owner import Owner
-from embr.ui.widgets import (
-    button,
-)
+from embr.ui.theme import Palette
+from embr.ui.widgets import Segmented
 from embr.ui.workspace.entries import EntriesTab
 from embr.ui.workspace.header import Banner
 from embr.ui.workspace.params import ParamsTab
@@ -40,9 +38,10 @@ class FirmwareView(QWidget):
         self.banner = Banner()
         self.banner.action.clicked.connect(self._banner_action)
         self.tabs = QHBoxLayout()
-        self.tabs.setContentsMargins(14, 8, 14, 0)
-        self.tabs.setSpacing(2)
-        self.tab_group = QButtonGroup(self)
+        self.tabs.setContentsMargins(16, 12, 16, 4)
+        self.tabs.setSpacing(0)
+        self.segments = Segmented()
+        self.tab_group = self.segments.group
         self.pages = QStackedWidget()
         self.entries = EntriesTab(owner)
         self.params = ParamsTab(owner)
@@ -56,19 +55,16 @@ class FirmwareView(QWidget):
                 (N_("Versions"), self.versions),
             )
         ):
-            tab_button = button(tr(name), "tab")
-            tab_button.setCheckable(True)
+            tab_button = self.segments.add(tr(name), index)
             tab_button.setChecked(index == 0)
-            self.tab_group.addButton(tab_button, index)
-            self.tabs.addWidget(tab_button)
             self.pages.addWidget(_scrolling(page))
+        self.tabs.addWidget(self.segments)
         self.tabs.addStretch(1)
         self.tab_group.idClicked.connect(self.pages.setCurrentIndex)
-        tab_line = QFrame()
-        tab_line.setObjectName("tabline")
+        tab_line = QWidget()
         tab_line.setLayout(self.tabs)
         body = self._body = QVBoxLayout()
-        body.setContentsMargins(14, 0, 14, 0)
+        body.setContentsMargins(16, 0, 16, 0)
         body.addWidget(self.banner)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -77,6 +73,11 @@ class FirmwareView(QWidget):
         layout.addLayout(body)
         layout.addWidget(self.pages, 1)
         self._firmware: Firmware | None = None
+
+    def apply_palette(self, p: Palette) -> None:
+        self.segments.set_colors(p.sunken, p.raised, p.line_strong)
+        self.banner.apply_palette(p)
+        self.records.apply_palette(p)
 
     def show_firmware(
         self, status: TrackStatus, viewing: tuple[Version, Firmware] | None = None
@@ -109,7 +110,7 @@ class FirmwareView(QWidget):
         self.records.show_firmware(firmware)
         self._show_versions(status)
         # the gap above a banner only while one is shown: the page has its own top margin
-        self._body.setContentsMargins(14, 0 if self.banner.isHidden() else 10, 14, 0)
+        self._body.setContentsMargins(16, 0 if self.banner.isHidden() else 8, 16, 0)
 
     def _show_versions(self, status: TrackStatus) -> None:
         """Only tracking firmware have versions: for others the tab is hidden, and when it
@@ -246,7 +247,7 @@ def _scrolling(page: QWidget) -> QScrollArea:
     area.setFrameShape(QFrame.Shape.NoFrame)
     holder = QWidget()
     layout = QVBoxLayout(holder)
-    layout.setContentsMargins(14, 10, 14, 10)
+    layout.setContentsMargins(16, 12, 16, 16)
     layout.addWidget(page)
     area.setWidget(holder)
     return area

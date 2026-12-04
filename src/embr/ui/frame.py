@@ -6,8 +6,17 @@ import ctypes
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QMouseEvent, QResizeEvent, QShowEvent
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QResizeEvent,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -23,7 +32,7 @@ from PySide6.QtWidgets import (
 from embr.i18n import tr
 from embr.ui import icons
 from embr.ui.theme import COPY_BUTTON_WIDTH, Palette
-from embr.ui.widgets import button, label, set_prop, tag
+from embr.ui.widgets import button, label, set_prop
 
 MIN_WIDTH, MIN_HEIGHT = 1100, 700
 SIDEBAR = (160, 236, 420)
@@ -36,20 +45,80 @@ AUTO_HIDE_WIDTH = 1180
 EDGE = 6
 """Resize grip width at the window border."""
 LOGO_SIZE = 20
+TOPBAR_HEIGHT = 40
 
 
-class ResetHandle(QSplitterHandle):
-    """Splitter handle; double-click restores the default sizes."""
+class LineHandle(QSplitterHandle):
+    """A splitter handle drawn as a 1 px line across its middle (stronger under the mouse);
+    the rest of its width, the drag zone, takes the colours of the panels on either side."""
 
-    def __init__(self, orientation: Qt.Orientation, parent: "ResettableSplitter") -> None:
+    def __init__(self, orientation: Qt.Orientation, parent: "LineSplitter") -> None:
         super().__init__(orientation, parent)
         self._owner = parent
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        before, after, line, strong = self._owner.colors(self._owner.indexOf(self))
+        painter = QPainter(self)
+        horizontal = self.orientation() == Qt.Orientation.Horizontal
+        length = self.width() if horizontal else self.height()
+        middle = length // 2
+        if horizontal:
+            painter.fillRect(0, 0, middle, self.height(), QColor(before))
+            painter.fillRect(middle, 0, length - middle, self.height(), QColor(after))
+        else:
+            painter.fillRect(0, 0, self.width(), middle, QColor(before))
+            painter.fillRect(0, middle, self.width(), length - middle, QColor(after))
+        pen = QPen(QColor(strong if self.underMouse() else line))
+        pen.setCosmetic(True)  # one device pixel at any scaling
+        pen.setWidth(0)
+        painter.setPen(pen)
+        if horizontal:
+            painter.drawLine(QPointF(middle, 0), QPointF(middle, self.height()))
+        else:
+            painter.drawLine(QPointF(0, middle), QPointF(self.width(), middle))
+        painter.end()
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverLeave):
+            self.update()
+        return super().event(event)
+
+
+class LineSplitter(QSplitter):
+    """A splitter whose handles are LineHandles. set_colors(): per handle index, the
+    colours of the panels before and after it; the line colours for all."""
+
+    def __init__(self, orientation: Qt.Orientation) -> None:
+        super().__init__(orientation)
+        self._sides: dict[int, tuple[str, str]] = {}
+        self._line = ("#ECEAE6", "#DAD7D2")
+
+    def set_colors(self, sides: dict[int, tuple[str, str]], line: str, strong: str) -> None:
+        self._sides = sides
+        self._line = (line, strong)
+        for index in range(1, self.count()):
+            self.handle(index).update()
+
+    def colors(self, index: int) -> tuple[str, str, str, str]:
+        before, after = self._sides.get(index, ("#FFFFFF", "#FFFFFF"))
+        line, strong = self._line
+        return before, after, line, strong
+
+    def createHandle(self) -> QSplitterHandle:
+        return LineHandle(self.orientation(), self)
+
+
+class ResetHandle(LineHandle):
+    """Splitter handle; double-click restores the default sizes."""
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        self._owner.reset_requested.emit(self._owner.indexOf(self))
+        owner = self._owner
+        if isinstance(owner, ResettableSplitter):
+            owner.reset_requested.emit(owner.indexOf(self))
 
 
-class ResettableSplitter(QSplitter):
+class ResettableSplitter(LineSplitter):
     reset_requested = Signal(int)
     """Index of the handle that was double-clicked."""
 
@@ -66,10 +135,12 @@ class TopBar(QWidget):
         self.setObjectName("topbar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self._window = window
-        self.menu_button = button("", "ibtn", tooltip=tr("Menu"))
-        self.sidebar_button = button("", "ibtn", tooltip=tr("Hide sidebar (Ctrl+B)"))
+        self.menu_button = button("", "ghost", tooltip=tr("Menu"))
+        self.sidebar_button = button("", "ghost", tooltip=tr("Hide sidebar (Ctrl+B)"))
         self.brand = QLabel("Embr")
         self.brand.setObjectName("brand")
+        self.versions = label(versions, tone="3")
+        self.versions.setProperty("size", "small")
         self.min_button = self._wc(tr("Minimize"))
         self.max_button = self._wc(tr("Maximize"))
         self.close_button = self._wc(tr("Close"), close=True)
@@ -78,42 +149,58 @@ class TopBar(QWidget):
         self.logo.setFixedSize(LOGO_SIZE, LOGO_SIZE)
         self.logo.setToolTip("Embr")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setContentsMargins(12, 0, 0, 0)
+        layout.setSpacing(4)
         layout.addWidget(self.logo)
-        layout.addSpacing(4)
+        layout.addSpacing(6)
         for widget in (self.menu_button, self.sidebar_button):
             widget.setFixedSize(28, 28)
             layout.addWidget(widget)
-        layout.addSpacing(4)
+        layout.addSpacing(8)
         layout.addWidget(self.brand)
-        layout.addWidget(tag(versions, "gray"))
+        layout.addSpacing(4)
+        layout.addWidget(self.versions)
         layout.addStretch(1)
         for widget in (self.min_button, self.max_button, self.close_button):
             layout.addWidget(widget)
-        self.setFixedHeight(38)
+        self.setFixedHeight(TOPBAR_HEIGHT)
+        self._palette: Palette | None = None
         self.min_button.clicked.connect(window.showMinimized)
         self.max_button.clicked.connect(self.toggle_maximized)
         self.close_button.clicked.connect(window.close)
 
     def _wc(self, tip: str, close: bool = False) -> QPushButton:
         widget = button("", "wc-close" if close else "wc", tooltip=tip)
-        widget.setFixedHeight(38)
+        widget.setFixedHeight(TOPBAR_HEIGHT)
         widget.setCursor(Qt.CursorShape.ArrowCursor)
         return widget
 
     def apply_palette(self, p: Palette) -> None:
-        self.menu_button.setIcon(icons.icon("menu", p.fg_2, hover_color=p.fg))
-        self.sidebar_button.setIcon(icons.icon("panel-left", p.fg_2, hover_color=p.fg))
-        self.min_button.setIcon(icons.icon("minimize", p.fg_2, 10))
-        self.close_button.setIcon(icons.icon("close", p.fg_2, 10, hover_color="#ffffff"))
         self._palette = p
+        self.paint_icons()
+
+    def paint_icons(self) -> None:
+        """Icons in the text colour; tertiary while the window is not the active one."""
+        p = self._palette
+        if p is None:
+            return
+        active = self._window.isActiveWindow()
+        color = p.fg_2 if active else p.fg_3
+        set_prop(self.brand, "inactive", "0" if active else "1")
+        self.menu_button.setIcon(icons.icon("menu", color, hover_color=p.fg))
+        self.sidebar_button.setIcon(icons.icon("panel-left", color, hover_color=p.fg))
+        self.min_button.setIcon(icons.icon("minimize", color, 10))
+        self.close_button.setIcon(icons.icon("close", color, 10, hover_color="#FFFFFF"))
         self.update_max_icon()
 
     def update_max_icon(self) -> None:
+        p = self._palette
+        if p is None:
+            return
         maximized = self._window.isMaximized()
         name = "restore" if maximized else "maximize"
-        self.max_button.setIcon(icons.icon(name, self._palette.fg_2, 10))
+        color = p.fg_2 if self._window.isActiveWindow() else p.fg_3
+        self.max_button.setIcon(icons.icon(name, color, 10))
         self.max_button.setToolTip(tr("Restore") if maximized else tr("Maximize"))
 
     def toggle_maximized(self) -> None:
@@ -140,10 +227,11 @@ class CommandBar(QWidget):
         self.text = label("", mono=True)
         self.text.setObjectName("cmdtext")
         self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.copy_button = button(tr("Copy"), "ibtn")
+        self.copy_button = button(tr("Copy"), "ghost")
         self.copy_button.setFixedWidth(COPY_BUTTON_WIDTH)
+        self._palette: Palette | None = None
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 5, 12, 5)
+        layout.setContentsMargins(12, 3, 12, 3)
         layout.setSpacing(8)
         layout.addWidget(label(tr("Equivalent command"), tone="3"))
         layout.addWidget(self.text, 1)
@@ -153,6 +241,18 @@ class CommandBar(QWidget):
         self._reset.setSingleShot(True)
         self._reset.setInterval(1500)
         self._reset.timeout.connect(self._copied_done)
+
+    def apply_palette(self, p: Palette) -> None:
+        self._palette = p
+        self._paint_copy()
+
+    def _paint_copy(self) -> None:
+        p = self._palette
+        if p is None:
+            return
+        copied = self.copy_button.property("copied") == "1"
+        name, color = ("check", p.ok) if copied else ("copy", p.fg_2)
+        self.copy_button.setIcon(icons.icon(name, color, 14, hover_color=p.ok if copied else p.fg))
 
     def set_command(self, text: str) -> None:
         self._full = text
@@ -173,11 +273,13 @@ class CommandBar(QWidget):
         clipboard.setText(self._full)
         self.copy_button.setText(tr("Copied"))
         set_prop(self.copy_button, "copied", "1")
+        self._paint_copy()
         self._reset.start()
 
     def _copied_done(self) -> None:
         self.copy_button.setText(tr("Copy"))
         set_prop(self.copy_button, "copied", "0")
+        self._paint_copy()
 
 
 def round_corners(window: QWidget) -> None:
@@ -232,7 +334,9 @@ class FrameWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)  # resize grips at the frameless border
-        self.native_event_hook: Callable[[bytes, int], None] | None = None
+        self.native_event_hooks: list[Callable[[bytes, int], None]] = []
+        """Called with (event type, message) for every native event (port changes, system
+        settings)."""
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -294,14 +398,17 @@ class FrameWindow(QMainWindow):
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.WindowStateChange:
             self.topbar.update_max_icon()
+        elif event.type() == QEvent.Type.ActivationChange:
+            self.topbar.paint_icons()
         super().changeEvent(event)
 
     def nativeEvent(
         self, eventType: QByteArray | bytes | bytearray | memoryview, message: int, /
     ) -> tuple[bool, int]:
-        if self.native_event_hook is not None:
+        if self.native_event_hooks:
             kind = bytes(eventType.data() if isinstance(eventType, QByteArray) else eventType)
-            self.native_event_hook(kind, int(message))
+            for hook in self.native_event_hooks:
+                hook(kind, int(message))
         return False, 0
 
     # ---- resizing a frameless window from its border ----------------------------------

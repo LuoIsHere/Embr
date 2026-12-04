@@ -11,25 +11,31 @@ from PySide6.QtWidgets import (
 from embr.core.firmware.model import Firmware
 from embr.core.history import FlashRecord, RecordResult
 from embr.i18n import tr
+from embr.ui import icons
 from embr.ui.connection import CONNECTION_LABELS
 from embr.ui.owner import Owner
+from embr.ui.theme import LIGHT, RECORDS_WIDTH, Palette
 from embr.ui.widgets import (
     ClickRow,
+    IconLabel,
     button,
     clear_layout,
+    elided,
     label,
     small,
     tag,
 )
 
-RESULT_TAGS = {
-    RecordResult.OK: "ok",
-    RecordResult.REFUSED: "warn",
-    RecordResult.FAILED: "bad",
-    RecordResult.CANCELLED: "bad",
+RESULT_ICONS = {
+    RecordResult.OK: ("circle-check", "ok"),
+    RecordResult.FAILED: ("circle-x", "bad"),
+    RecordResult.REFUSED: ("ban", "warn"),
+    RecordResult.CANCELLED: ("circle-minus", "fg_3"),
 }
+"""Each result's icon and the palette colour it is drawn in."""
 CLI_TAG = "CLI"
 """Tag of a record the command line wrote (origin "cli"); the same in every language."""
+ROW_PX = 48
 PAGE = 50
 """Records shown at first, and added by each click on the button below them."""
 
@@ -38,11 +44,19 @@ class RecordsTab(QWidget):
     def __init__(self, owner: Owner) -> None:
         super().__init__()
         self._owner = owner
+        self._palette: Palette = LIGHT
         self.list = QVBoxLayout()
         self.list.setContentsMargins(0, 0, 0, 0)
         self.list.setSpacing(0)
-        layout = QVBoxLayout(self)
+        column = QWidget()
+        column.setMaximumWidth(RECORDS_WIDTH)  # the list stays on the left in a wide window
+        layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(column)
+        outer.addStretch(1)
         hint = label(
             tr(
                 "Click a record to show its section of that day's log (logs/YYYY-MM-DD.log; "
@@ -53,13 +67,18 @@ class RecordsTab(QWidget):
         small(hint)
         layout.addWidget(hint)
         layout.addLayout(self.list)
-        layout.addStretch(1)
         self._shown: tuple[str, int] | None = None
         """(firmware id, history version) of the rows shown."""
         self._rows = 0
         """Records shown, newest first."""
         self._more: QPushButton | None = None
         """Shows earlier records; None when all are shown."""
+
+    def apply_palette(self, p: Palette) -> None:
+        """The result icons carry the colours: the rows are built again on the next
+        show_firmware()."""
+        self._palette = p
+        self._shown = None
 
     def show_firmware(self, firmware: Firmware) -> None:
         """Rows for the firmware's newest records (PAGE, or as many as were shown of the same
@@ -118,12 +137,18 @@ class RecordsTab(QWidget):
     def _row(self, record: FlashRecord) -> QWidget:
         row = RecordRow(record.log_file, record.id)
         row.clicked.connect(self._owner.show_log_segment)
+        row.setFixedHeight(ROW_PX)
         grid = QHBoxLayout(row)
-        grid.setContentsMargins(4, 7, 4, 7)
+        grid.setContentsMargins(8, 4, 8, 4)
         grid.setSpacing(12)
+        shape, color = RESULT_ICONS[record.result]
+        mark = IconLabel(16)
+        mark.set_icon(icons.icon(shape, getattr(self._palette, color), 16))
+        mark.setAccessibleName(record.result.value)
+        grid.addWidget(mark)
         stamp = record.timestamp.replace("T", " ")[:16]
         time = label(stamp)
-        time.setFixedWidth(130)
+        time.setFixedWidth(120)
         grid.addWidget(time)
         middle = QVBoxLayout()
         middle.setSpacing(2)
@@ -131,12 +156,13 @@ class RecordsTab(QWidget):
         port = f"{record.port} · {link}" + (f" · {record.baud}" if record.baud else "")
         if record.mac:
             port += f" · MAC {record.mac}"
-        middle.addWidget(label(port))
-        middle.addWidget(label(_summary(record), tone="3"))
+        middle.addWidget(elided(port))
+        # a long refusal reason ends in "..."; the tooltip has it all
+        middle.addWidget(small(elided(_summary(record), tone="3")))
         grid.addLayout(middle, 1)
         if record.origin == "cli":
             grid.addWidget(tag(CLI_TAG, "gray"))
-        grid.addWidget(tag(record.result.value, RESULT_TAGS[record.result]))
+        grid.addWidget(tag(record.result.value, "gray"))
         return row
 
 

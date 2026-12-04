@@ -555,7 +555,7 @@ def test_parameters_tab(
     kit.wait_until(lambda: _doc(root, "Params")["notes"] == "工厂测试 factory", 5)
     assert any("工厂测试 factory" in t for t in ui.header_texts(window))
     chip = ui.param_texts(window, "Chip")
-    assert any("ESP32-S3" in t for t in chip) and tr("derived") in chip
+    assert any("ESP32-S3" in t for t in chip)
 
     name = ui.param_edit(window, "Name")
     kit.type_text(name, "Params v2", finish="return")

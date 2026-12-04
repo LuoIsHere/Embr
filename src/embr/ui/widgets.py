@@ -3,10 +3,11 @@
 import html
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QColor,
     QEnterEvent,
+    QIcon,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -16,6 +17,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
+    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -34,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from embr.core.storage.names import FORBIDDEN, clean_name, invalid_characters
 from embr.i18n import tr
+from embr.ui import motion
 
 
 class NameValidator(QValidator):
@@ -210,7 +213,9 @@ def button(text: str, kind: str | None = None, *, tooltip: str = "") -> QPushBut
 
 def small[W: QWidget](widget: W) -> W:
     """Secondary text a size smaller (notes and remarks under a field)."""
-    widget.setStyleSheet("font-size: 12px;")
+    widget.setProperty("size", "small")
+    if widget.testAttribute(Qt.WidgetAttribute.WA_WState_Polished):
+        restyle(widget)
     return widget
 
 
@@ -345,10 +350,41 @@ class Switch(QAbstractButton):
         painter.end()
 
 
-class HelpMark(QLabel):
-    """A help icon (setPixmap) with its explanation as the tooltip, shown as soon as the
-    mouse is over it: an ordinary tooltip waits until the mouse has rested for a while, and
-    each small movement starts the wait again, which on a small icon takes long."""
+class IconLabel(QLabel):
+    """A QIcon drawn at `size` logical pixels by the widget itself, so the picture for the
+    screen's pixel ratio is used (a pixmap set on a QLabel is the one for the ratio it was
+    asked at, blurred on a screen scaled otherwise). Disabled draws the icon's disabled
+    mode."""
+
+    def __init__(self, size: int = 16) -> None:
+        super().__init__()
+        self._icon = QIcon()
+        self._size = size
+        self.setFixedSize(size, size)
+
+    def set_icon(self, icon: QIcon) -> None:
+        self._icon = icon
+        self.update()
+
+    def icon(self) -> QIcon:
+        return self._icon
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self._icon.isNull():
+            return
+        painter = QPainter(self)
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        self._icon.paint(painter, self.rect(), Qt.AlignmentFlag.AlignCenter, mode)
+        painter.end()
+
+
+class HelpMark(IconLabel):
+    """A help icon with its explanation as the tooltip, shown as soon as the mouse is over
+    it: an ordinary tooltip waits until the mouse has rested for a while, and each small
+    movement starts the wait again, which on a small icon takes long."""
+
+    def __init__(self) -> None:
+        super().__init__(14)
 
     def enterEvent(self, event: QEnterEvent) -> None:
         super().enterEvent(event)
@@ -358,3 +394,203 @@ class HelpMark(QLabel):
     def leaveEvent(self, event: QEvent) -> None:
         super().leaveEvent(event)
         QToolTip.hideText()
+
+
+class ProgressLine(QWidget):
+    """A 4 px progress bar drawn by itself: a track (hidden while idle) and a fill from the
+    left. value() / setValue() as QProgressBar's (0..100). set_result() colours the fill
+    for the end of a job: "ok", "bad", or "" for the accent. While busy() (a step whose
+    length is unknown, such as connecting) a short segment runs back and forth instead."""
+
+    HEIGHT = 4
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(self.HEIGHT)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._value = 0
+        self._shown = 0.0
+        """The fill as drawn, which follows _value (animated while animations play)."""
+        self._result = ""
+        self._idle = True
+        self._busy = False
+        self._phase = 0.0
+        self._colors = {"track": "#F0EEEB", "fill": "#C8582F", "ok": "#2E8B57", "bad": "#C4314B"}
+        self._follow = QVariantAnimation(self)
+        self._follow.setEasingCurve(QEasingCurve.Type.Linear)
+        self._follow.valueChanged.connect(self._moved)
+        self._sweep = QVariantAnimation(self)
+        self._sweep.setStartValue(0.0)
+        self._sweep.setEndValue(1.0)
+        self._sweep.setDuration(SWEEP_MS)
+        self._sweep.setLoopCount(-1)
+        self._sweep.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._sweep.valueChanged.connect(self._swept)
+
+    def set_colors(self, track: str, fill: str, ok: str, bad: str) -> None:
+        self._colors = {"track": track, "fill": fill, "ok": ok, "bad": bad}
+        self.update()
+
+    def value(self) -> int:
+        return self._value
+
+    def setValue(self, value: int) -> None:
+        value = max(0, min(100, value))
+        if value == self._value and not self._idle:
+            return
+        self._value = value
+        self._idle = False
+        length = motion.duration(motion.BASE)
+        self._follow.stop()
+        if length and value > self._shown:
+            self._follow.setStartValue(self._shown)
+            self._follow.setEndValue(float(value))
+            self._follow.setDuration(length)
+            self._follow.start()
+        else:
+            self._shown = float(value)
+            self.update()
+
+    def set_idle(self, idle: bool) -> None:
+        """Idle: the track is not drawn (its place is kept)."""
+        self._idle = idle
+        self.update()
+
+    def set_result(self, result: str) -> None:
+        self._result = result
+        self.update()
+
+    def set_busy(self, busy: bool) -> None:
+        if busy == self._busy:
+            return
+        self._busy = busy
+        if busy and motion.enabled():
+            self._sweep.start()
+        else:
+            self._sweep.stop()
+        self.update()
+
+    def busy(self) -> bool:
+        return self._busy
+
+    def _moved(self, value: object) -> None:
+        self._shown = float(value)  # pyright: ignore[reportArgumentType]
+        self.update()
+
+    def _swept(self, value: object) -> None:
+        self._phase = float(value)  # pyright: ignore[reportArgumentType]
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        radius = self.height() / 2
+        whole = QRectF(self.rect())
+        if not self._idle or self._busy:
+            painter.setBrush(QColor(self._colors["track"]))
+            painter.drawRoundedRect(whole, radius, radius)
+        painter.setBrush(QColor(self._colors.get(self._result, self._colors["fill"])))
+        if self._busy:
+            width = whole.width() * 0.3
+            x = (whole.width() - width) * (self._phase if self._sweep.state() else 0.0)
+            painter.drawRoundedRect(QRectF(x, 0, width, whole.height()), radius, radius)
+        elif not self._idle and self._shown > 0:
+            width = whole.width() * self._shown / 100
+            painter.drawRoundedRect(QRectF(0, 0, width, whole.height()), radius, radius)
+        painter.end()
+
+
+SWEEP_MS = 1200
+"""One trip of the busy segment there and back."""
+
+
+class Segmented(QWidget):
+    """A segmented control: checkable buttons (kind "segment") on a sunken track, the
+    checked one under a raised thumb that slides between them. `group` is a QButtonGroup of
+    the buttons (exclusive), so callers use it as they would any button group."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(3, 3, 3, 3)
+        self._layout.setSpacing(0)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self._colors = ("#F0EEEB", "#FFFFFF", "#DAD7D2")
+        self._thumb = QRectF()
+        self._slide = QVariantAnimation(self)
+        self._slide.setEasingCurve(motion.OUT)
+        self._slide.valueChanged.connect(self._moved)
+        self.group.idToggled.connect(self._toggled)
+
+    def add(self, text: str, index: int) -> QPushButton:
+        widget = button(text, "segment")
+        widget.setCheckable(True)
+        self.group.addButton(widget, index)
+        self._layout.addWidget(widget)
+        return widget
+
+    def set_colors(self, track: str, thumb: str, edge: str) -> None:
+        self._colors = (track, thumb, edge)
+        self.update()
+
+    def _target(self) -> QRectF:
+        checked = self.group.checkedButton()
+        if checked is None or checked.isHidden():
+            return QRectF()
+        return QRectF(checked.geometry())
+
+    def _toggled(self, _index: int, on: bool) -> None:
+        if not on:
+            return
+        target = self._target()
+        length = motion.duration(motion.BASE)
+        self._slide.stop()
+        if length and not self._thumb.isNull() and self.isVisible():
+            self._slide.setStartValue(self._thumb)
+            self._slide.setEndValue(target)
+            self._slide.setDuration(length)
+            self._slide.start()
+        else:
+            self._thumb = target
+            self.update()
+
+    def _moved(self, value: object) -> None:
+        if isinstance(value, QRectF):
+            self._thumb = QRectF(value)
+        self.update()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self._slide.state() != QVariantAnimation.State.Running:
+            self._thumb = self._target()
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.LayoutRequest:  # a button shown, hidden or renamed
+            result = super().event(event)
+            if self._slide.state() != QVariantAnimation.State.Running:
+                self._thumb = self._target()
+                self.update()
+            return result
+        return super().event(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        track, thumb, edge = self._colors
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(track))
+        painter.drawRoundedRect(QRectF(self.rect()), 8, 8)
+        if not self._thumb.isNull():
+            shade = QColor(edge)
+            for grow, alpha in ((1.0, 0.55), (2.0, 0.18)):  # a near shadow, two soft rings
+                shade.setAlphaF(alpha)
+                painter.setBrush(shade)
+                painter.drawRoundedRect(
+                    self._thumb.adjusted(-grow / 2, -grow / 4, grow / 2, grow), 6 + grow, 6 + grow
+                )
+            painter.setBrush(QColor(thumb))
+            painter.drawRoundedRect(self._thumb, 6, 6)
+        painter.end()

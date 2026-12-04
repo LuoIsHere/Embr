@@ -183,12 +183,12 @@ class ConnectionPresenter:
 
     def _show_erase_all(self, firmware_id: str | None, busy: bool) -> None:
         if firmware_id is None:
-            self._window.connection.set_erase_all(False, False, visible=False)
+            self._window.connection.set_erase_all(False, False, firmware=False)
             return
         firmware = self._window.library.firmware(firmware_id)
         editable = "erase_all" in editable_params(firmware) and not firmware.read_only
         enabled = editable and not busy and not self._window.is_locked(firmware_id)
-        self._window.connection.set_erase_all(firmware.erase_all, enabled, visible=True)
+        self._window.connection.set_erase_all(firmware.erase_all, enabled)
 
     def set_erase_all(self, checked: bool) -> None:
         firmware_id = self._window.selected_firmware_id()

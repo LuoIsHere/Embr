@@ -31,7 +31,7 @@ from embr.ui.workspace.header import (
     time_text,
 )
 from embr.ui.workspace.params import NotesEdit, ParamsTab
-from embr.ui.workspace.records import RESULT_TAGS, RecordRow, RecordsTab
+from embr.ui.workspace.records import RESULT_ICONS, RecordRow, RecordsTab
 from embr.ui.workspace.view import FirmwareView
 
 __all__ = [
@@ -48,7 +48,7 @@ __all__ = [
     "NOTES_GAP",
     "NOTES_WIDTH",
     "NOTE_MIN_WIDTH",
-    "RESULT_TAGS",
+    "RESULT_ICONS",
     "ROW_PX",
     "SOURCE_LABELS",
     "STATE_TAGS",

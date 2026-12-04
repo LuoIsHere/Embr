@@ -25,9 +25,12 @@ from embr.core.firmware.model import Firmware, Source
 from embr.core.firmware.tracking import ResolveState
 from embr.core.versions import Version
 from embr.i18n import N_, tr
+from embr.ui import icons
 from embr.ui.owner import Owner
+from embr.ui.theme import Palette
 from embr.ui.widgets import (
     ElidedLabel,
+    IconLabel,
     button,
     clear_layout,
     danger_action,
@@ -40,9 +43,10 @@ from embr.ui.widgets import (
 SOURCE_LABELS = {
     Source.MANUAL: (N_("fixed"), "gray"),
     Source.ARCHIVED: (N_("archived"), "gray"),
-    Source.IDF_BUILD: (N_("tracks IDF build"), "info"),
-    Source.PIO_BUILD: (N_("tracks PIO build"), "info"),
+    Source.IDF_BUILD: (N_("tracks IDF build"), "gray"),
+    Source.PIO_BUILD: (N_("tracks PIO build"), "gray"),
 }
+"""Neutral tags: only what needs attention is coloured."""
 STATE_TAGS = {
     ResolveState.TARGET_SWITCHED: N_("target switched"),
     ResolveState.INCOMPLETE: N_("build incomplete"),
@@ -68,7 +72,7 @@ class Header(QWidget):
         self._owner = owner
         self.row = QHBoxLayout()
         self.row.setContentsMargins(0, 0, 0, 0)
-        self.row.setSpacing(8)
+        self.row.setSpacing(6)
         self._firmware: Firmware | None = None
         self.notes = elided("", tone="3")  # ends in "…" at its actual width
         small(self.notes)
@@ -77,7 +81,8 @@ class Header(QWidget):
         self.files_updated.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         small(self.files_updated)
         self.files_updated.hide()
-        self.menu_button = button("⋯", "ibtn", tooltip=tr("Firmware actions"))
+        self.menu_button = button("", "ghost", tooltip=tr("Firmware actions"))
+        self.menu_button.setFixedSize(28, 28)
         self.menu = QMenu(self)
         self.menu.addAction(tr("Rename…\tF2"), lambda: owner.firmware_action("rename"))
         self.menu.addAction(tr("Duplicate"), lambda: owner.firmware_action("duplicate"))
@@ -103,7 +108,7 @@ class Header(QWidget):
         top.addStretch(1)
         top.addWidget(self.menu_button)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 0)
+        layout.setContentsMargins(16, 12, 16, 0)
         layout.setSpacing(4)
         layout.addLayout(top)
         bottom = QHBoxLayout()
@@ -113,6 +118,9 @@ class Header(QWidget):
         bottom.addWidget(self.notes, 1)
         bottom.addStretch(0)  # past the notes' maximum width, not between the two labels
         layout.addLayout(bottom)
+
+    def apply_palette(self, p: Palette) -> None:
+        self.menu_button.setIcon(icons.icon("ellipsis", p.fg_2, 16, hover_color=p.fg))
 
     def _update_reveal(self) -> None:
         """When the menu opens: the folder may have gone or appeared since the last refresh."""
@@ -131,9 +139,12 @@ class Header(QWidget):
         # long names end in "…" (full text in the tooltip) when the row is too narrow
         path = elided(crumb(self._owner, firmware), tone="3")
         shrink_to(path, CRUMB_MIN)
-        self.row.addWidget(path, 1)
+        # never wider than its text: the room left goes past the tags, not between crumb and name
+        path.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.row.addWidget(path)
         name = elided(firmware.name)
         name.setProperty("heading", "1")
+        name.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         shrink_to(name, HEADING_MIN)
         lift_to_baseline(name, path)
         self.row.addWidget(name)
@@ -158,7 +169,7 @@ class Header(QWidget):
         elif flag == FirmwareFlag.BLOCKED:
             self.row.addWidget(tag(STATE_TAGS.get(status.state, "build incomplete"), "bad"))
         if status.updated_at is not None:
-            self.row.addWidget(tag(tr(f"Build updated {status.updated_at:%H:%M:%S}"), "info"))
+            self.row.addWidget(tag(tr(f"Build updated {status.updated_at:%H:%M:%S}"), "warn"))
         if firmware.read_only:
             self.row.addWidget(tag(tr("created by a newer Embr"), "warn"))
         self.notes.set_full_text(firmware.notes or tr("no note — edit on the Parameters tab"))
@@ -189,6 +200,7 @@ class Header(QWidget):
         self.row.addWidget(caption)
         name = elided(project.name)
         name.setProperty("heading", "1")
+        name.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         shrink_to(name, HEADING_MIN)
         lift_to_baseline(name, caption)
         self.row.addWidget(name)
@@ -231,21 +243,31 @@ def lift_to_baseline(heading: QLabel, reference: QLabel) -> None:
 
 
 class Banner(QFrame):
-    """Warning strip above the tabs, with an optional action button."""
+    """Warning strip above the tabs, with an optional action button right after the text
+    (the text is at most BANNER_TEXT_WIDTH wide; the rest of the row stays empty)."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("banner")
+        self.icon = IconLabel(16)
+        self.icon.setObjectName("bannericon")
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.TextFormat.RichText)
-        self.action = button("", "ibtn")
+        self.text.setMaximumWidth(BANNER_TEXT_WIDTH)
+        self.action = button("", "ghost")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(9, 7, 9, 7)
+        layout.setContentsMargins(12, 8, 8, 8)
+        layout.setSpacing(10)
+        layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.text, 1)
-        layout.addWidget(self.action)
+        layout.addWidget(self.action, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addStretch(0)
         self.mode = ""
         self.hide()
+
+    def apply_palette(self, p: Palette) -> None:
+        self.icon.set_icon(icons.icon("triangle-alert", p.warn, 16))
 
     def show_text(self, text: str, action: str = "", mode: str = "") -> None:
         """`mode` tells the owner what the button does ("confirm", "directory",
@@ -265,4 +287,5 @@ NOTES_WIDTH = 900
 """Widest the header's grey line gets, with the files' time; narrower when the window
 leaves less room (the notes then end in "…" where they are cut)."""
 NOTES_GAP = 12
+BANNER_TEXT_WIDTH = 640
 """Between the files' time and the notes."""
