@@ -96,8 +96,9 @@ class Slide:
     """One block's animated y: from where it is to its target, restarted from the current
     position when the target changes (no jump)."""
 
-    def __init__(self, y: float, clock: Callable[[], float]) -> None:
+    def __init__(self, y: float, clock: Callable[[], float], ms: int = motion.DRAG) -> None:
         self._clock = clock
+        self._ms = ms
         self._from = self._to = y
         self._start = clock()
 
@@ -113,7 +114,7 @@ class Slide:
         self._start = self._clock()
 
     def now(self) -> float:
-        length = motion.duration(motion.DRAG)
+        length = motion.duration(self._ms)
         if length <= 0:
             return self._to
         done = min(1.0, (self._clock() - self._start) * 1000 / length)
@@ -146,6 +147,7 @@ class Overlay(QWidget):
         scroll: Callable[[], int],
         colors: Colors,
         clock: Callable[[], float] = time.monotonic,
+        ms: int = motion.DRAG,
     ) -> None:
         super().__init__(viewport)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -155,7 +157,8 @@ class Overlay(QWidget):
         self._scroll = scroll
         self._colors = colors
         self._clock = clock
-        self._slides = {b.key: Slide(b.top, clock) for b in spans}
+        self._ms = ms
+        self._slides = {b.key: Slide(b.top, clock, ms) for b in spans}
         self.dragged: int | None = None
         self.dragged_top = 0.0
         self._timer = QTimer(self)
@@ -188,7 +191,7 @@ class Overlay(QWidget):
         """Cancel: everything, the dragged block too, slides back to where it started."""
         if self.dragged is not None:
             key = self.spans[self.dragged].key
-            self._slides[key] = Slide(self.dragged_top, self._clock)
+            self._slides[key] = Slide(self.dragged_top, self._clock, self._ms)
             self.dragged = None
         for block in self.spans:
             self._slides[block.key].go(block.top)

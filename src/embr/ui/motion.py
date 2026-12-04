@@ -53,12 +53,16 @@ def duration(ms: int) -> int:
 
 
 def fade(ms: int) -> int:
-    """A fade's duration: `ms`, or at most FADE_OFF while animations are off."""
+    """A fade's duration: `ms`, or at most FADE_OFF while the system turns animations off;
+    0 while set_override(False) (tests read colours off the window at once)."""
+    if _override is False:
+        return 0
     return ms if enabled() else min(ms, FADE_OFF)
 
 
 def set_override(on: bool | None) -> None:
-    """Force animations on or off (tests); None follows the system again."""
+    """Force animations on or off (tests; off drops fades too); None follows the system
+    again."""
     global _override
     _override = on
 

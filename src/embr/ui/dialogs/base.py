@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QShowEvent
+from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -20,6 +21,8 @@ from PySide6.QtWidgets import (
 
 from embr.app.library import Library
 from embr.i18n import tr
+from embr.ui import effects, motion
+from embr.ui.theme import LIGHT
 from embr.ui.widgets import button, label, limit_name
 
 
@@ -38,6 +41,7 @@ class Dialog(QDialog):
         self.body.setSpacing(8)
         self.check: Callable[[], bool] = lambda: True
         """Input check run by validate()."""
+        self._scrim: effects.Scrim | None = None
         self.ok = button(ok, "danger-small" if danger else "accent-small")
         self.cancel = button(tr("Cancel"))
         self.ok.setDefault(True)
@@ -96,6 +100,17 @@ class Dialog(QDialog):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.fit()
+        owner = self.parentWidget()
+        if owner is not None and self._scrim is None:
+            tokens = getattr(QApplication.style(), "palette_tokens", LIGHT)
+            self._scrim = effects.shade(owner.window(), tokens.scrim, motion.FAST)
+            effects.pop_in(self, motion.FAST)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        if self._scrim is not None:
+            self._scrim.leave()
+            self._scrim = None
 
     def event(self, event: QEvent) -> bool:
         """A part shown or hidden while the dialog is open: the height follows (else a

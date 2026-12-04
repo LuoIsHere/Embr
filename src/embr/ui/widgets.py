@@ -3,7 +3,16 @@
 import html
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QEvent, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QEnterEvent,
@@ -325,6 +334,28 @@ class Switch(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._on, self._off, self._knob, self._dim = "#c8582f", "#d9dde3", "#ffffff", "#8a92a0"
+        self._position = 0.0
+        """0 off .. 1 on: where the knob is drawn (slides after a toggle)."""
+        self._slide = QVariantAnimation(self)
+        self._slide.setEasingCurve(motion.OUT)
+        self._slide.valueChanged.connect(self._slid)
+        self.toggled.connect(self._toggled)
+
+    def _toggled(self, checked: bool) -> None:
+        end = 1.0 if checked else 0.0
+        self._slide.stop()
+        length = motion.duration(motion.BASE) if self.isVisible() else 0
+        if length:
+            self._slide.setStartValue(self._position)
+            self._slide.setEndValue(end)
+            self._slide.setDuration(length)
+            self._slide.start()
+        else:
+            self._slid(end)
+
+    def _slid(self, value: object) -> None:
+        self._position = float(value)  # pyright: ignore[reportArgumentType]
+        self.update()
 
     def set_colors(self, on: str, off: str, knob: str, disabled: str) -> None:
         self._on, self._off, self._knob, self._dim = on, off, knob, disabled
@@ -338,13 +369,19 @@ class Switch(QAbstractButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         track = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
-        color = self._on if self.isChecked() else self._off
-        if not self.isEnabled():
-            color = self._dim if self.isChecked() else self._off
-        painter.setBrush(QColor(color))
+        on = QColor(self._on if self.isEnabled() else self._dim)
+        off = QColor(self._off)
+        t = self._position
+        color = QColor.fromRgbF(
+            off.redF() + (on.redF() - off.redF()) * t,
+            off.greenF() + (on.greenF() - off.greenF()) * t,
+            off.blueF() + (on.blueF() - off.blueF()) * t,
+        )
+        painter.setBrush(color)
         painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
         size = track.height() - 4
-        x = track.right() - 2 - size if self.isChecked() else track.left() + 2
+        left, right = track.left() + 2, track.right() - 2 - size
+        x = left + (right - left) * t
         painter.setBrush(QColor(self._knob))
         painter.drawEllipse(QRectF(x, track.top() + 2, size, size))
         painter.end()
@@ -424,8 +461,18 @@ class ProgressLine(QWidget):
         self._sweep.setEndValue(1.0)
         self._sweep.setDuration(SWEEP_MS)
         self._sweep.setLoopCount(-1)
-        self._sweep.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._sweep.setEasingCurve(QEasingCurve.Type.Linear)  # eased per trip in paintEvent
         self._sweep.valueChanged.connect(self._swept)
+        self._opacity = 1.0
+        self._keep = QTimer(self)
+        self._keep.setSingleShot(True)
+        self._keep.timeout.connect(self._fade_result)
+        self._fade = QVariantAnimation(self)
+        self._fade.setStartValue(1.0)
+        self._fade.setEndValue(0.0)
+        self._fade.setEasingCurve(motion.IN)
+        self._fade.valueChanged.connect(self._dim)
+        self._fade.finished.connect(self._faded)
 
     def set_colors(self, track: str, fill: str, ok: str, bad: str) -> None:
         self._colors = {"track": track, "fill": fill, "ok": ok, "bad": bad}
@@ -457,7 +504,32 @@ class ProgressLine(QWidget):
         self.update()
 
     def set_result(self, result: str) -> None:
+        """Colour the fill for the end of a job. "ok" fades away after RESULT_KEEP_MS; "bad"
+        stays until the next job."""
         self._result = result
+        self._fade.stop()
+        self._keep.stop()
+        self._opacity = 1.0
+        if result == "ok":
+            self._keep.start(RESULT_KEEP_MS)
+        self.update()
+
+    def _fade_result(self) -> None:
+        length = motion.fade(motion.SLOW)
+        if length <= 0 or not self.isVisible():
+            self._faded()
+            return
+        self._fade.setDuration(length)
+        self._fade.start()
+
+    def _faded(self) -> None:
+        self._opacity = 1.0
+        self._result = ""
+        self._idle = True
+        self.update()
+
+    def _dim(self, value: object) -> None:
+        self._opacity = float(value)  # pyright: ignore[reportArgumentType]
         self.update()
 
     def set_busy(self, busy: bool) -> None:
@@ -487,13 +559,16 @@ class ProgressLine(QWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         radius = self.height() / 2
         whole = QRectF(self.rect())
+        painter.setOpacity(self._opacity)
         if not self._idle or self._busy:
             painter.setBrush(QColor(self._colors["track"]))
             painter.drawRoundedRect(whole, radius, radius)
         painter.setBrush(QColor(self._colors.get(self._result, self._colors["fill"])))
         if self._busy:
             width = whole.width() * 0.3
-            x = (whole.width() - width) * (self._phase if self._sweep.state() else 0.0)
+            trip = 1 - abs(1 - 2 * self._phase) if self._sweep.state() else 0.0  # there, back
+            eased = QEasingCurve(motion.IN_OUT).valueForProgress(trip)
+            x = (whole.width() - width) * eased
             painter.drawRoundedRect(QRectF(x, 0, width, whole.height()), radius, radius)
         elif not self._idle and self._shown > 0:
             width = whole.width() * self._shown / 100
@@ -503,6 +578,8 @@ class ProgressLine(QWidget):
 
 SWEEP_MS = 1200
 """One trip of the busy segment there and back."""
+RESULT_KEEP_MS = 2000
+"""How long a successful end stays coloured before it fades."""
 
 
 class Segmented(QWidget):

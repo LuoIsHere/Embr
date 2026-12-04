@@ -104,6 +104,9 @@ class _Sort:
     """The row a firmware dragged out of its list is moved to on release."""
 
 
+FOLD_TALL = 132
+"""Rows moving farther than this (a tall block folding) take motion.SLOW, not BASE."""
+
 STANDALONE = "\x00standalone"
 """_Sort.section of the standalone list (not a group name: those cannot hold a NUL)."""
 
@@ -284,6 +287,7 @@ class FirmwareTree(QTreeWidget):
         self.read_only: frozenset[str] = frozenset()
         self.colors = Colors(LIGHT.chrome, LIGHT.raised, LIGHT.line_strong, LIGHT.accent_soft)
         self._sort: _Sort | None = None
+        self._sliding: Overlay | None = None
         self._scroller = QTimer(self)
         self._scroller.setInterval(16)
         self._scroller.timeout.connect(self._edge_scroll)
@@ -410,7 +414,26 @@ class FirmwareTree(QTreeWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self.fit_placeholders()
         self.fit_spare()
+
+    def fit_placeholders(self) -> None:
+        """A placeholder's text wraps at the list's width: its row is as tall as the wrapped
+        text. (A wrapped label's own size hint guesses a width, too wide for text without
+        spaces such as Chinese, and the row would cut the second line.)"""
+        width = self.viewport().width()
+        for index in range(self.topLevelItemCount()):
+            item = self.topLevelItem(index)
+            node = self.node(item)
+            if item is None or node is None or node.kind != "placeholder":
+                continue
+            widget = self.itemWidget(item, 0)
+            wanted = widget.heightForWidth(width)
+            size = item.sizeHint(0)
+            height = max(PLACEHOLDER_ROW, wanted)
+            if size.height() != height:
+                size.setHeight(height)
+                item.setSizeHint(0, size)
 
     def fit_spare(self) -> None:
         """The spare row fills the empty space below the other rows, so a drag over any of
@@ -461,6 +484,73 @@ class FirmwareTree(QTreeWidget):
 
     def sorting(self) -> bool:
         return self._sort is not None
+
+    # ---- rows sliding to a new order --------------------------------------------------
+
+    def row_places(self) -> dict[str, tuple[int, int, int]]:
+        """Every row by what it stands for: (index, content y, height)."""
+        found: dict[str, tuple[int, int, int]] = {}
+        top = 0
+        for index in range(self.topLevelItemCount()):
+            item = self.topLevelItem(index)
+            node = self.node(item)
+            height = self.indexRowSizeHint(self.indexFromItem(item)) if item is not None else 0
+            key = repr(node)
+            while key in found:  # two rows alike (placeholders): told apart by order
+                key += "'"
+            found[key] = (index, top, height)
+            top += height
+        return found
+
+    def slide_from(self, before: dict[str, tuple[int, int, int]]) -> None:
+        """The rows were rebuilt in a new order: each row shown slides from where it was
+        (`before`, from row_places()) to its new place. Rows new to the list appear when the
+        slide ends."""
+        self._end_slide()
+        length = motion.duration(motion.BASE)
+        if length <= 0 or not before or not self.isVisible():
+            return
+        after = self.row_places()
+        common = [key for key in after if key in before]
+        moves = [abs(after[key][1] - before[key][1]) for key in common]
+        if not any(moves):
+            return
+        if max(moves) > FOLD_TALL:  # a tall block folding: more time to follow
+            length = motion.duration(motion.SLOW)
+        scroll = self.verticalScrollBar().value()
+        bottom = scroll + self.viewport().height()
+        spans = sorted(
+            (Block(key, after[key][0], 1, before[key][1], after[key][2]) for key in common),
+            key=lambda block: block.top,
+        )
+        pictures: dict[str, QPixmap] = {}
+        for block in spans:
+            new_top = after[block.key][1]
+            shown = any(y < bottom and y + block.height > scroll for y in (block.top, new_top))
+            pictures[block.key] = (
+                self._picture(Block(block.key, block.first, 1, new_top, block.height))
+                if shown
+                else QPixmap()
+            )
+        overlay = Overlay(
+            self.viewport(),
+            spans,
+            pictures,
+            self.verticalScrollBar().value,
+            self.colors,
+            ms=length,
+        )
+        overlay.place({key: after[key][1] for key in common})
+        self._sliding = overlay
+        QTimer.singleShot(length + 30, lambda: self._end_slide(overlay))
+
+    def _end_slide(self, overlay: Overlay | None = None) -> None:
+        current = self._sliding
+        if current is None or (overlay is not None and overlay is not current):
+            return
+        self._sliding = None
+        current.hide()
+        current.deleteLater()
 
     def _can_sort(self, node: Node) -> bool:
         if not self.sortable:
@@ -529,6 +619,7 @@ class FirmwareTree(QTreeWidget):
         return rows, found
 
     def _begin_sort(self, node: Node, press: QPoint) -> None:
+        self._end_slide()
         project_id = node.project_id if node.kind == "group" else None
         section: tuple[str | None, str] | None = None
         if node.kind == "firmware" and node.firmware_id is not None:
@@ -838,6 +929,7 @@ class Sidebar(QWidget):
         """What the rows were last built from (the selection aside); None when they must be
         built again."""
         self._palette: Palette = LIGHT
+        self._slide_next = False
 
     def _typed(self, _text: str) -> None:
         self._search_timer.start()  # restarted by every key
@@ -926,6 +1018,8 @@ class Sidebar(QWidget):
         self.tree.sortable = not query
         self.tree.read_only = frozenset(p.id for p in data.projects if p.read_only)
         scroll = self.tree.verticalScrollBar().value()
+        before = self.tree.row_places() if self._slide_next else None
+        self._slide_next = False
         self.tree.clear()
         self._header(tr("PROJECTS"))
         for project in data.projects:
@@ -971,10 +1065,17 @@ class Sidebar(QWidget):
         # drop files or firmware on as standalone
         spare = self._add(Row(INDENT), Node("spare", drop="standalone"), SPARE_MIN)
         spare.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled)
+        self.tree.fit_placeholders()
         self.tree.fit_spare()
         self.tree.verticalScrollBar().setValue(scroll)
         self.tree.rows_rebuilt()
         self._built = built
+        if before is not None:
+            self.tree.slide_from(before)
+
+    def slide_next(self) -> None:
+        """The next rebuild shows a new order: the rows slide there."""
+        self._slide_next = True
 
     def _select(self, selected: tuple[str, str] | None) -> None:
         """Make the row of `selected` the current one, as a build does: no row when it is not
@@ -1110,5 +1211,6 @@ class Sidebar(QWidget):
 
     def _toggle(self, key: str) -> None:
         self._folded ^= {key}
+        self._slide_next = True  # the rows below follow the fold
         if self._data is not None:
             self.show_tree(self._data, self._selected, self._dimmed, self._busy_id)

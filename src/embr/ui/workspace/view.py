@@ -17,6 +17,7 @@ from embr.core.firmware.model import Firmware, Source
 from embr.core.firmware.tracking import ChangeKind, EntryMark, ResolveState
 from embr.core.versions import Version
 from embr.i18n import N_, tr
+from embr.ui import effects, motion
 from embr.ui.owner import Owner
 from embr.ui.theme import Palette
 from embr.ui.widgets import Segmented
@@ -60,7 +61,7 @@ class FirmwareView(QWidget):
             self.pages.addWidget(_scrolling(page))
         self.tabs.addWidget(self.segments)
         self.tabs.addStretch(1)
-        self.tab_group.idClicked.connect(self.pages.setCurrentIndex)
+        self.tab_group.idClicked.connect(self._switch_tab)
         tab_line = QWidget()
         tab_line.setLayout(self.tabs)
         body = self._body = QVBoxLayout()
@@ -73,6 +74,11 @@ class FirmwareView(QWidget):
         layout.addLayout(body)
         layout.addWidget(self.pages, 1)
         self._firmware: Firmware | None = None
+
+    def _switch_tab(self, index: int) -> None:
+        if index != self.pages.currentIndex():
+            effects.fade_out(self.pages, motion.FAST)
+        self.pages.setCurrentIndex(index)
 
     def apply_palette(self, p: Palette) -> None:
         self.segments.set_colors(p.sunken, p.raised, p.line_strong)

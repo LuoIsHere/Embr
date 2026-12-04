@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from embr.i18n import N_, SETTINGS_KEY, Language, current, effective, tr
-from embr.ui import dialogs, icons
+from embr.ui import dialogs, effects, icons, motion
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.adapters.scheme import SchemeWatcher
 from embr.ui.adapters.settings import stored_language
@@ -126,6 +126,7 @@ class Appearance:
 
     def expand_log(self, on: bool) -> None:
         """The log takes the whole centre column (the workspace above it is hidden)."""
+        effects.fade_out(self._window.center_split, motion.BASE)
         self._window.workspace.setVisible(not on)
 
     def _scheme_changed(self, dark: bool) -> None:
@@ -150,6 +151,7 @@ class Appearance:
         settings.ini."""
         self._theme = mode
         ui_settings.save_choice(self._window.context.settings, "theme", mode)
+        effects.fade_out(self._window, motion.SLOW)
         self._force_scheme()
         self.palette = palette(self._dark())
         self.apply_palette()

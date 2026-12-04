@@ -262,6 +262,7 @@ class JobController:
                 self._window.note(
                     "note", "[read] saved as a new firmware; it may contain secrets (NVS)"
                 )
+                self._window.connection.show_result(True)
                 self._window.select_firmware(outcome.firmware_id)
                 return
         elif outcome.kind == JobKind.IDENTIFY:
@@ -285,6 +286,10 @@ class JobController:
             if outcome.result == RecordResult.CANCELLED:
                 self._window.note("warning", "Flash content may be incomplete.")
             self._window.reload_sort_times()
+        if outcome.kind != JobKind.IDENTIFY:
+            ok = outcome.result == RecordResult.OK
+            failed = outcome.result == RecordResult.FAILED
+            self._window.connection.show_result(True if ok else False if failed else None)
         self._window.changed()
 
     def board_job(self, kind: JobKind) -> None:

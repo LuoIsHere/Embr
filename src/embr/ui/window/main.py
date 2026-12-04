@@ -42,7 +42,7 @@ from embr.core.logs import HEADER_PREFIX
 from embr.core.storage.documents import DamagedDocument
 from embr.core.versions import Version
 from embr.i18n import tr
-from embr.ui import dialogs, motion
+from embr.ui import dialogs, effects, motion
 from embr.ui.adapters import explorer
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.adapters.jobs import MainThreadDispatcher
@@ -154,6 +154,10 @@ class EmbrWindow(FrameWindow):
         self.set_panels(self.sidebar_panel, self.center_split, self.connection)
         self.ports = PortMonitor(parent=self)
         self.native_event_hooks += [self.ports.handle_native_event, motion.handle_native_event]
+        self._menu_fade = effects.MenuFade(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self._menu_fade)
 
         self.sidebar_panel.firmware_selected.connect(self.select_firmware)
         self.sidebar_panel.project_selected.connect(self.select_project)
@@ -346,6 +350,7 @@ class EmbrWindow(FrameWindow):
         "content changed" marks and the hint of the last job; selecting the
         shown one again (a click on its sidebar row) keeps them."""
         if self.selected_firmware_id() != firmware_id:
+            effects.fade_out(self.workspace, motion.FAST)
             self._leave_selection()
             self.jobs.last_outcome = None
         self.recheck.touch(firmware_id)
@@ -363,6 +368,7 @@ class EmbrWindow(FrameWindow):
         """Show the project page. Selecting the shown project again (a click on its sidebar
         row) keeps the hint of the last job, as select_firmware() does."""
         if self._selection != ("project", project_id):
+            effects.fade_out(self.workspace, motion.FAST)
             self._leave_selection()
             self.jobs.last_outcome = None
         self._selection = ("project", project_id)
@@ -604,6 +610,7 @@ class EmbrWindow(FrameWindow):
         """Re-sort by the times as they are now: on a change of order and when a flash of this
         window ended. Between those the rows stay put."""
         self._sort_times = self._library.sort_times()
+        self.sidebar_panel.slide_next()
         self.refresh_tree()
 
     def current_placement(self) -> tuple[str | None, str]:

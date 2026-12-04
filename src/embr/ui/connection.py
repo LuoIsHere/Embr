@@ -20,7 +20,7 @@ from embr.app.identify import IdentifySnapshot
 from embr.core.flasher.protocol import InfoEvent
 from embr.core.serial import ConnectionType, PortInfo, baud_adjustable
 from embr.i18n import N_, tr
-from embr.ui import icons
+from embr.ui import effects, icons, motion
 from embr.ui.icons import keys_pixmap
 from embr.ui.sidebar import chip_name
 from embr.ui.theme import LIGHT, Palette
@@ -108,6 +108,7 @@ class HintLabel(QLabel):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            effects.fade_out(self, motion.FAST)
             self.hide()
             self.dismissed.emit()
         super().mousePressEvent(event)
@@ -164,8 +165,11 @@ class ConnectionPanel(QWidget):
         self.board_log.setToolTip(
             tr("Flash, erase and read operations on this board (logs/boards/<MAC>.log)")
         )
-        self.identity = QVBoxLayout()
+        self._identity_box = QWidget()
+        self.identity = QVBoxLayout(self._identity_box)
         self.identity.setContentsMargins(0, 0, 0, 0)
+        self._identity_time: object = None
+        """When the identification shown was made: a rebuild of the same one does not fade."""
         connect = QVBoxLayout()
         connect.setSpacing(8)
         captions = (tr("Port"), tr("Baud"))
@@ -175,7 +179,7 @@ class ConnectionPanel(QWidget):
         connect.addWidget(self.identify)
         connect.addLayout(board)
         connect.addWidget(self.board_log)
-        connect.addLayout(self.identity)
+        connect.addWidget(self._identity_box)
         # ---- checks ----
         self.checks = QVBoxLayout()
         self.checks.setSpacing(2)
@@ -440,6 +444,9 @@ class ConnectionPanel(QWidget):
             grid.addWidget(widget, row, 1)
         grid.setColumnStretch(1, 1)
         self.identity.addLayout(grid)
+        if snapshot.time != self._identity_time:  # a new identification, not a rebuild
+            self._identity_time = snapshot.time
+            effects.fade_in(self._identity_box, motion.BASE)
 
     def set_board_actions(self, enabled: bool) -> None:
         """Erase / Read flash / Board log: only with a snapshot for the selected port and
@@ -468,7 +475,12 @@ class ConnectionPanel(QWidget):
         self.hint.setProperty("hint", kind)
         restyle(self.hint)
         self.hint.fit_text()
+        shown = self.hint.isVisible()
+        if shown and not text:
+            effects.fade_out(self.hint, motion.FAST)
         self.hint.setVisible(bool(text))
+        if text and not shown:
+            effects.fade_in(self.hint, motion.BASE)
 
     def set_erase_all(self, checked: bool, enabled: bool, firmware: bool = True) -> None:
         """Show the selected firmware's erase_all; changes come back as erase_all_toggled.
@@ -526,10 +538,16 @@ class ConnectionPanel(QWidget):
         color = p.content if self._running else enabled
         self._flash_key.setPixmap(keys_pixmap(self._keys, color))
 
+    def show_result(self, ok: bool | None) -> None:
+        """The end of a job on the progress line: True success, False failure, None neither
+        (cancelled, refused)."""
+        self.progress.set_result("" if ok is None else "ok" if ok else "bad")
+
     def show_progress(self, percent: int, text: str) -> None:
         self.progress.set_result("")
         self.progress.setValue(percent)
         self.progress.set_idle(not percent and not self._running)
+        self.progress.set_busy(self._running and not percent)  # connecting: length unknown
         self.progress_text.setText(tr(text))
         self.progress_pct.setText(f"{percent}%" if percent or self._running else "")
 
