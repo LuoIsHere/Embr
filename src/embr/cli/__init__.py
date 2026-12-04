@@ -39,13 +39,27 @@ class _Parser(argparse.ArgumentParser):
         raise CliError("usage", f"{message} (see {PROG} --help)", status="usage")
 
 
+class _TopParser(_Parser):
+    def format_help(self) -> str:
+        """embr-cli --help (not a command's): the banner first."""
+        return f"{info.banner()}\n\n{super().format_help()}"
+
+
+VERSION_OPTIONS = ("-V", "--version")
+"""embr-cli -V and --version: the `version` command. After a command name, --version is
+that command's own option (flash --version N)."""
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = _Parser(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
-    parser = _Parser(
+    parser = _TopParser(
         prog=PROG,
         description="Embr from the command line: query firmware, identify, flash and back up.",
         parents=[common],
+    )
+    parser.add_argument(  # listed for --help; main() runs `version` for it
+        *VERSION_OPTIONS, action="store_true", help="the same as the version command"
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", parser_class=_Parser)
     commands.required = True
@@ -72,6 +86,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args[:1] == ["--worker"]:  # a job started by this executable (runner.worker_command)
         return run_worker()
     _utf8_streams()
+    if not args:  # someone trying it out: what it is and what it does
+        print(build_parser().format_help(), end="")
+        return 0
+    args = _version_command(args)
     out = Output(as_json="--json" in args)
     try:
         options = build_parser().parse_args(args)
@@ -85,6 +103,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:  # reported like any failure, with the trace for a bug report
         traceback.print_exc(file=sys.stderr)
         return out.error(CliError("failed", f"Internal error: {exc!r}"))
+
+
+def _version_command(args: list[str]) -> list[str]:
+    """`args` with a leading -V or --version (after any --json) read as `version`."""
+    first = next((i for i, a in enumerate(args) if a != "--json"), None)
+    if first is not None and args[first] in VERSION_OPTIONS:
+        return [*args[:first], "version", *args[first + 1 :]]
+    return args
 
 
 def _utf8_streams() -> None:

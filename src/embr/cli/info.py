@@ -3,8 +3,33 @@
 import argparse
 
 from embr import __version__
+from embr.about import COPYRIGHT_ASCII, LICENSE, REPOSITORY, SUMMARY
 from embr.cli.output import AddCommand, Output, table
 from embr.core.serial import list_ports
+
+LOGO = (
+    r"   (",
+    r"    )\     _____           _",
+    r"   (( )   | ____|_ __ ___ | |__  _ __",
+    r"  ( ) ))  |  _| | '_ ` _ \| '_ \| '__|",
+    r"   \__/   | |___| | | | | | |_) | |",
+    r"          |_____|_| |_| |_|_.__/|_|",
+)
+
+
+def banner() -> str:
+    """What `version`, `--help` and embr-cli alone print first: the logo, the version,
+    copyright, license and repository. ASCII only, for any console code page."""
+    return "\n".join(
+        (
+            *LOGO,
+            "",
+            f"Embr {__version__} - {SUMMARY}",
+            f"{COPYRIGHT_ASCII}. Licensed under {LICENSE}.",
+            "This program comes with ABSOLUTELY NO WARRANTY.",
+            REPOSITORY,
+        )
+    )
 
 
 def add(command: AddCommand) -> None:
@@ -16,7 +41,7 @@ def run_version(_options: argparse.Namespace, out: Output) -> int:
     import esptool
 
     data = {"embr": __version__, "esptool": esptool.__version__}
-    return out.result(data, f"Embr {data['embr']}\nesptool {data['esptool']}")
+    return out.result(data, f"{banner()}\n\nesptool {data['esptool']}")
 
 
 def _hex(value: int | None) -> str | None:

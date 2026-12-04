@@ -3,6 +3,7 @@
 import sqlite3
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import esptool
 import pytest
 from cli_testkit import Ran
 
-from embr import __version__, cli
+from embr import __version__, about, cli
 from embr.cli import info, session
 from embr.cli.output import CliError, display_width, table
 from embr.core.serial import ConnectionType, PortInfo
@@ -25,15 +26,63 @@ def test_version(run: Callable[..., Ran]) -> None:
     ran = run("version")
     assert (ran.code, ran.out, ran.err) == (
         0,
-        f"Embr {__version__}\nesptool {esptool.__version__}\n",
+        f"{info.banner()}\n\nesptool {esptool.__version__}\n",
         "",
     )
-    assert run("version", "--json").json == {
+    expected = {
         "status": "ok",
         "data": {"embr": __version__, "esptool": esptool.__version__},
         "error": None,
     }
+    assert run("version", "--json").json == expected
     assert run("--json", "version").json["status"] == "ok"  # before or after the command
+    for options in (["-V"], ["--version"]):
+        assert run(*options).out == ran.out
+        assert run(*options, "--json").json == expected
+        assert run("--json", *options).json == expected
+    stray = run("-V", "ports", "--json")
+    assert (stray.code, stray.json["error"]["code"]) == (2, "usage")
+
+
+def test_the_banner() -> None:
+    """Logo, version, copyright, license, warranty and repository, printable on any
+    console: ASCII only, at most 72 columns."""
+    text = info.banner()
+    assert text.isascii()
+    assert max(len(line) for line in text.splitlines()) <= 72
+    assert all(line == line.rstrip() for line in text.splitlines())
+    for part in (
+        f"Embr {__version__} - {about.SUMMARY}",
+        about.COPYRIGHT_ASCII,
+        about.LICENSE,
+        "ABSOLUTELY NO WARRANTY",
+        about.REPOSITORY,
+    ):
+        assert part in text
+
+
+def test_the_summary_is_the_package_description() -> None:
+    with (REPO / "pyproject.toml").open("rb") as file:
+        assert tomllib.load(file)["project"]["description"] == about.SUMMARY
+
+
+def test_the_banner_only_where_people_look(
+    run: Callable[..., Ran], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """embr-cli alone and embr-cli --help start with the banner; a command's help, a
+    command's output and --json never show it."""
+    alone = run()
+    assert alone.code == 0
+    assert alone.out.startswith(info.banner() + "\n\nusage: embr-cli ")
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["--help"])
+    assert exited.value.code == 0
+    assert capsys.readouterr().out == alone.out
+    with pytest.raises(SystemExit):
+        cli.main(["flash", "--help"])
+    assert capsys.readouterr().out.startswith("usage: embr-cli flash ")
+    assert info.LOGO[1] not in run("ports").out
+    assert run("--json").json["error"]["code"] == "usage"  # --json alone: still JSON
 
 
 def _port(device: str, description: str, **kwargs: object) -> PortInfo:
@@ -80,7 +129,7 @@ def test_a_usage_error(run: Callable[..., Ran]) -> None:
     ran = run("bogus")
     assert (ran.code, ran.out) == (2, "")
     assert ran.err.startswith("error: ") and "bogus" in ran.err
-    assert run().code == 2  # no command
+    assert run("--json").code == 2  # no command (alone, embr-cli shows its help)
     body = run("bogus", "--json")
     assert body.code == 2
     assert body.json["status"] == "usage" and body.json["error"]["code"] == "usage"

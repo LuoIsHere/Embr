@@ -7,13 +7,11 @@ from PySide6.QtWidgets import (
 )
 
 from embr import __version__
+from embr.about import COPYRIGHT, RELEASES, REPOSITORY
 from embr.build import build_time
 from embr.i18n import N_, tr
 from embr.ui.dialogs.base import Dialog
 
-REPOSITORY = "https://github.com/LuoIsHere/Embr"
-RELEASES = "https://github.com/LuoIsHere/Embr/releases"
-COPYRIGHT = "Copyright © 2026 @LuoIsHere"
 DEVELOPMENT_BUILD = N_("development build")
 """About's build time when running from source."""
 
