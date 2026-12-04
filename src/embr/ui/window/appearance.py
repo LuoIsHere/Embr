@@ -194,8 +194,9 @@ class Appearance:
         window.header.apply_palette(p)
         window.firmware_view.apply_palette(p)
         window.empty_icon.set_icon(icons.icon("cpu", p.fg_dis, 32))
-        window.columns.set_colors({1: (p.chrome, p.content), 2: (p.content, p.content)},
-                                  p.line, p.line_strong)
+        window.columns.set_colors(
+            {1: (p.chrome, p.content), 2: (p.content, p.content)}, p.line, p.line_strong
+        )
         window.center_split.set_colors({1: (p.content, p.log_bg)}, p.line, p.line_strong)
         self._window.sidebar_panel.apply_palette(self.palette)
         self._window.connection.apply_palette(self.palette)

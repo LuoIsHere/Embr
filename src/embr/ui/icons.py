@@ -69,7 +69,7 @@ SHAPES: dict[str, tuple[str, str]] = {
     "folder-open": (
         _LUCIDE,
         '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 '
-        '1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 '
+        "1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 "
         '2 0 0 1 2 2v2"/>',
     ),
     "maximize-2": (
@@ -88,8 +88,7 @@ SHAPES: dict[str, tuple[str, str]] = {
     ),
     "arrow-up-down": (
         _LUCIDE,
-        '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/>'
-        '<path d="M7 4v16"/>',
+        '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
     ),
     "cpu": (
         _LUCIDE,

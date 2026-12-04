@@ -36,4 +36,3 @@ def test_the_sidebar_and_header_agree(window: EmbrWindow, tmp_path: Path) -> Non
 
     assert LABEL in _sidebar_texts(window, firmware_id)
     assert LABEL in [w.text() for w in window.header.findChildren(QLabel)]
-
