@@ -13,10 +13,11 @@ rename(), set_note() and set_pinned() stand alone and commit themselves.
 import dataclasses
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from embr.core.chipinfo import display_name
 from embr.core.storage.ids import new_id
 from embr.core.storage.settings import Settings
 
@@ -188,34 +189,120 @@ def framework_text(version: "Version") -> str:
     return f"{arduino} · {idf}" if idf else arduino
 
 
-def changes_text(
-    version: "Version", previous: "Version | None", *, arrow: str, flash_settings: str
-) -> str:
-    """Entries whose content differs from the previous version (by name, also added or
-    removed ones; an added entry of the same kind and address as a removed one is shown
-    as "old <arrow> new"), then `flash_settings` when chip, flash, reset or stub differ;
-    "" for the first version."""
+class ChangeKind(StrEnum):
+    """What changed from the previous version, in the order changes are listed: the ones
+    that make a version a different build (target, framework, project) first."""
+
+    TARGET = "target"
+    FRAMEWORK = "framework"
+    PROJECT = "project"
+    APP_VERSION = "app_version"
+    FILE = "file"
+    FLASH_SETTINGS = "flash_settings"
+
+
+MAJOR_CHANGES = frozenset({ChangeKind.TARGET, ChangeKind.FRAMEWORK, ChangeKind.PROJECT})
+"""Changes that make the version a build for something else, not a newer build."""
+
+
+@dataclass(frozen=True)
+class Change:
+    kind: ChangeKind
+    before: str = ""
+    """The previous value. FILE: the old name of a renamed or removed entry, the name of a
+    changed one, "" for an added one. FLASH_SETTINGS: ""."""
+    after: str = ""
+    """The new value. FILE: the new name, "" for a removed entry. FLASH_SETTINGS: ""."""
+
+
+def chip_target(version: "Version") -> str:
+    """The chip's display name ("ESP32-S3"); "" when the version names no chip."""
+    return display_name(version.chip) if version.chip else ""
+
+
+def version_changes(
+    version: "Version",
+    previous: "Version | None",
+    *,
+    target: "Callable[[Version], str]" = chip_target,
+) -> tuple[Change, ...]:
+    """How `version` differs from `previous`, in ChangeKind order; () for the first version.
+
+    TARGET, FRAMEWORK (framework_text), PROJECT and APP_VERSION (shown_app_version) are
+    listed when both versions know the value and the values differ; `target` gives a
+    version's target as shown (the chip, or chip and revision line). FILE: entries whose
+    content differs (by name), added and removed ones; an added entry of the same kind and
+    address as a removed one is a rename. FLASH_SETTINGS: flash mode, frequency or size,
+    reset modes or stub differ (a different chip is TARGET)."""
     if previous is None:
-        return ""
+        return ()
+    found: list[Change] = []
+    facts: tuple[tuple[ChangeKind, Callable[[Version], str]], ...] = (
+        (ChangeKind.TARGET, target),
+        (ChangeKind.FRAMEWORK, framework_text),
+        (ChangeKind.PROJECT, lambda v: v.params.project or ""),
+        (ChangeKind.APP_VERSION, lambda v: v.shown_app_version or ""),
+    )
+    for kind, read in facts:
+        before, after = read(previous), read(version)
+        if before and after and before != after:
+            found.append(Change(kind, before, after))
     entries, earlier = flash_entries(version), flash_entries(previous)
     now = {e.name: e.sha256 for e in entries}
-    before = {e.name: e.sha256 for e in earlier}
+    before_files = {e.name: e.sha256 for e in earlier}
     removed = [e for e in earlier if e.name not in now]
     renamed: dict[str, str] = {}
     for entry in entries:
-        if entry.name in before:
+        if entry.name in before_files:
             continue
         old = next((r for r in removed if (r.kind, r.address) == (entry.kind, entry.address)), None)
         if old is not None:
             removed.remove(old)
             renamed[entry.name] = old.name
-    names = [
-        f"{renamed[n]} {arrow} {n}" if n in renamed else n for n in now if before.get(n) != now[n]
-    ]
-    names += [e.name for e in removed]
-    if version.chip != previous.chip or _settings(version.params) != _settings(previous.params):
-        names.append(flash_settings)
-    return ", ".join(names)
+    for name, sha in now.items():
+        if before_files.get(name) == sha:
+            continue
+        old_name = renamed.get(name, name if name in before_files else "")
+        found.append(Change(ChangeKind.FILE, old_name, name))
+    found += [Change(ChangeKind.FILE, e.name, "") for e in removed]
+    if _settings(version.params) != _settings(previous.params):
+        found.append(Change(ChangeKind.FLASH_SETTINGS))
+    return tuple(found)
+
+
+def change_text(change: Change, *, arrow: str, words: "Mapping[ChangeKind, str]") -> str:
+    """One change as text: "<word> <before> <arrow> <after>" for the target and the project,
+    "PROJECT_VER <before> <arrow> <after>", the framework as "<before> <arrow> <after>", a
+    file by its name ("<old> <arrow> <new>" when renamed), the flash settings as their word.
+    `words` holds the words of TARGET, PROJECT and FLASH_SETTINGS in the caller's language."""
+    match change.kind:
+        case ChangeKind.TARGET | ChangeKind.PROJECT:
+            return f"{words[change.kind]} {change.before} {arrow} {change.after}"
+        case ChangeKind.APP_VERSION:
+            return f"PROJECT_VER {change.before} {arrow} {change.after}"
+        case ChangeKind.FRAMEWORK:
+            return f"{change.before} {arrow} {change.after}"
+        case ChangeKind.FILE:
+            if change.before and change.after and change.before != change.after:
+                return f"{change.before} {arrow} {change.after}"
+            return change.after or change.before
+        case ChangeKind.FLASH_SETTINGS:
+            return words[change.kind]
+
+
+def changes_text(
+    version: "Version",
+    previous: "Version | None",
+    *,
+    arrow: str,
+    words: "Mapping[ChangeKind, str]",
+    separator: str = ", ",
+    target: "Callable[[Version], str]" = chip_target,
+) -> str:
+    """version_changes() as text (change_text() of each, joined by `separator`); "" for
+    the first version or no change."""
+    found = version_changes(version, previous, target=target)
+    return separator.join(change_text(c, arrow=arrow, words=words) for c in found)
 
 
 def _settings(params: "VersionParams") -> tuple[object, ...]:

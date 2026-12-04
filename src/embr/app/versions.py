@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from embr.app.archiving import firmware_references
-from embr.app.chips import firmware_mcus, image_chip
+from embr.app.chips import Mcu, firmware_mcus, image_chip
 from embr.app.context import AppContext
 from embr.app.flashplan import PlanError
 from embr.app.tracking import STATE_TEXT, BuildChangedError, Tracker, TrackStatus
@@ -74,7 +74,7 @@ from embr.core.versions import (
     is_renamed,
     keep_auto,
 )
-from embr.i18n import N_
+from embr.i18n import LIST_SEPARATOR, N_
 
 
 class VersionBusyError(PlanError):
@@ -160,7 +160,8 @@ class BuildVersions:
         if not status.state.flashable:
             reasons = status.problems or tuple(c.message for c in status.changes[:3])
             why = STATE_TEXT[status.state]
-            raise PlanError(f"{firmware.name}: {why}. " + "; ".join(reasons))
+            details = LIST_SEPARATOR.join(reasons)
+            raise PlanError(N_(f"{firmware.name}: {why}. {details}"))
         content = digest(firmware, erase_all=False)
         latest = self._ctx.versions.latest(firmware_id)
         if latest is not None and latest.digest == content:
@@ -463,6 +464,16 @@ class BuildVersions:
         self._ctx.archive.delete(used, keep=kept)
 
     # ---- using a version ------------------------------------------------------------------
+
+    def targets(self, version: Version) -> tuple[str, ...]:
+        """What the version is built for, as the UI shows it ("ESP32-S3", "ESP32-P4 v3"):
+        the chips and revision lines of its images (headers cached by content hash), or the
+        version's chip; () when neither is known."""
+        probe = Firmware("", "", None, "", Source.ARCHIVED, entries=self._entries(version))
+        found = tuple(m.label for m in firmware_mcus(self._ctx, probe))
+        if not found and version.chip:  # no entry to carry it
+            return (Mcu(version.chip).label,)
+        return found
 
     def as_firmware(self, version: Version) -> Firmware:
         """A firmware object of the version for flashing and merging, never saved

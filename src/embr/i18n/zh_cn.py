@@ -788,6 +788,11 @@ TEXT: dict[str, str] = {
         "版本名称。清空并确认即可恢复默认名称"
     ),
     "flash settings": "烧录参数",
+    "target": "目标芯片",
+    "project": "项目",
+    "Target": "目标芯片",
+    "Chip the version is built for": "该版本构建所针对的芯片",
+    "Project: {0}": "项目：{0}",
     "It is built for {0}, the current build for {1}.": "该版本的目标芯片为 {0}，当前构建为 {1}。",
     "Flashed to 1 board:": "已烧录到 1 台设备：",
     "Flashed to {0} boards:": "已烧录到 {0} 台设备：",

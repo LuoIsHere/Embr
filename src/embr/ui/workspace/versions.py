@@ -5,14 +5,26 @@ VersionsTab.version_action). Back up this build is in the right panel."""
 import dataclasses
 from collections.abc import Mapping, Sequence
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
-from PySide6.QtGui import QAction, QColor
+from PySide6.QtCore import (
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QPoint,
+    QRect,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import QAction, QColor, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
     QMenu,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -22,13 +34,17 @@ from PySide6.QtWidgets import (
 from embr.app.tracking import TrackStatus
 from embr.core.firmware.model import Firmware
 from embr.core.versions import (
+    MAJOR_CHANGES,
+    Change,
+    ChangeKind,
     Version,
-    changes_text,
+    change_text,
     elf_entry,
     framework_text,
     minute,
+    version_changes,
 )
-from embr.i18n import N_, tr
+from embr.i18n import ITEM_SEPARATOR, N_, tr
 from embr.ui.adapters import settings as ui_settings
 from embr.ui.dialogs.archive import ORIGIN_LABELS
 from embr.ui.dialogs.device import size_text
@@ -36,36 +52,48 @@ from embr.ui.owner import Owner
 from embr.ui.widgets import button, danger_action, label, plain_table, small
 from embr.ui.workspace.entries import NOTE_MIN_WIDTH, ROW_PX
 
-COLUMN_WIDTHS = "version_columns"
-"""settings.ini [ui]: widths the user dragged the version columns to, 0 = fit."""
-NAME, CREATED, GIT, APP, FRAMEWORK, ORIGIN, CHANGES, FLASHED = range(1, 9)
+COLUMN_WIDTHS = "version_column_widths"
+"""settings.ini [ui]: widths the user dragged the version columns to, 0 = fit (Name to
+Flashed, in column order)."""
+NAME, TARGET, CREATED, GIT, APP, FRAMEWORK, ORIGIN, CHANGES, FLASHED = range(1, 10)
 NAME_WIDTH = (160, 300)
 """Narrowest and widest the Name column is fitted to (the user may drag it past either)."""
-RULES_WIDTH = 640
-NOTE, PINNED = 9, 10
+NOTE, PINNED = 10, 11
 _DRAGGABLE = tuple(range(NAME, NOTE))
 """Name to Flashed; Note takes what is left, # and Pinned keep their width."""
 _MIN_COLUMN = 40
 _GIVE_WAY = (
-    (CHANGES, 60),
     (FRAMEWORK, 70),
-    (APP, 70),
     (GIT, 70),
+    (APP, 70),
+    (NAME, 120),
+    (CHANGES, 180),
     (NAME, 90),
+    (CHANGES, 60),
 )
-"""(column, narrowest width) in the order columns give way when the window is too narrow:
-Changes, Framework, PROJECT_VER, Git, Name."""
+"""(column, width it gives way down to) in the order columns give way when the window is
+too narrow. Changes and Name do it in two steps: they keep a readable width while the
+columns with shorter text give way, and give way further only after those. Target (a
+chip name, short) and the other columns keep their content width."""
 _UNTRANSLATED = ("#", "Git", "PROJECT_VER")
 """Column titles that read the same in every language."""
 HEADER_TIPS = {
+    TARGET: N_("Chip the version is built for"),
     GIT: N_("git describe of the project at backup time"),
     APP: N_("Version written into the firmware (PROJECT_VER)"),
 }
 NO_FLASHES = "—"
 """Flashed column of a version never flashed."""
 NAME_HINT = N_("Version name. Clear the field and confirm to restore the default name")
-FLASH_SETTINGS = N_("flash settings")
+CHANGE_WORDS = {
+    ChangeKind.TARGET: N_("target"),
+    ChangeKind.PROJECT: N_("project"),
+    ChangeKind.FLASH_SETTINGS: N_("flash settings"),
+}
 ELF_KEPT = N_("The ELF file is kept with this version.")
+ARROW = "\u2192"
+RUNS_ROLE = Qt.ItemDataRole.UserRole + 1
+"""Changes cell: [(text, major)] for _ChangesDelegate, the major parts in the accent colour."""
 
 
 def shown_framework(version: Version) -> str:
@@ -73,10 +101,17 @@ def shown_framework(version: Version) -> str:
     return framework_text(version)
 
 
-def changes(version: Version, previous: Version | None) -> str:
-    """The Changes column (core.versions.changes_text): a rename as "old \u2192 new", and
-    "flash settings" in the current language."""
-    return changes_text(version, previous, arrow="\u2192", flash_settings=tr(FLASH_SETTINGS))
+def change_texts(found: Sequence[Change]) -> list[str]:
+    """Each change as the Changes column shows it, in the current language."""
+    words = {kind: tr(word) for kind, word in CHANGE_WORDS.items()}
+    return [change_text(c, arrow=ARROW, words=words) for c in found]
+
+
+def changes(version: Version, previous: Version | None, targets: Mapping[str, str]) -> str:
+    """The Changes column (core.versions.version_changes): the target, framework and project
+    first, a rename as "old \u2192 new". `targets`: version id -> its Target column."""
+    found = version_changes(version, previous, target=lambda v: targets.get(v.id, ""))
+    return tr(ITEM_SEPARATOR).join(change_texts(found))
 
 
 def flashed_tooltip(flashes: Sequence[tuple[str, str]]) -> str:
@@ -112,6 +147,7 @@ class VersionsTab(QWidget):
     COLUMNS = (
         "#",
         N_("Name"),
+        N_("Target"),
         N_("Created"),
         "Git",
         "PROJECT_VER",
@@ -143,6 +179,11 @@ class VersionsTab(QWidget):
             if title is not None:
                 title.setToolTip(tr(tip))
         plain_table(self.table, ROW_PX)
+        # too narrow for every column at its floor: the table scrolls sideways, the rules
+        # and the button above it stay in view
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._overflow = False
+        """The columns are wider than the table: its scroll bar shows below the rows."""
         self.table.viewport().installEventFilter(self)  # refit columns, see eventFilter()
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.cellDoubleClicked.connect(self._double_clicked)  # not on the input fields
@@ -156,17 +197,16 @@ class VersionsTab(QWidget):
         self._auto: dict[int, int] = {}
         """Column -> width _fit_columns() last gave it while the user had not dragged it."""
         header.sectionResized.connect(self._column_dragged)
+        self.table.setItemDelegateForColumn(CHANGES, _ChangesDelegate(self.table, owner))
         self.table.itemChanged.connect(self._pinned)
         self.rules = small(label("", tone="3", wrap=True))
         self.clean_button = button(tr("Clean versions…"), "ibtn")
         self.clean_button.clicked.connect(self._clean_clicked)
         top = QHBoxLayout()
         top.setSpacing(12)
-        # the rules as wide as their text (at most RULES_WIDTH), the button right after them
-        self.rules.setMaximumWidth(RULES_WIDTH)
-        top.addWidget(self.rules)
-        top.addWidget(self.clean_button, 0, Qt.AlignmentFlag.AlignTop)
-        top.addStretch(1)
+        # the rules take the row, the button sits at its right end
+        top.addWidget(self.rules, 1)
+        top.addWidget(self.clean_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.empty = label(tr("No versions yet."), tone="3")
         self.footer = small(label("", tone="3"))
         layout = QVBoxLayout(self)
@@ -201,10 +241,12 @@ class VersionsTab(QWidget):
         flashes: Mapping[str, list[tuple[str, str]]] = store.flash_counts(firmware.id)
         locked = owner.is_locked(firmware.id) or firmware.read_only
         self._filling = True
+        separator = tr(ITEM_SEPARATOR)
+        targets = {v.id: separator.join(owner.library.versions.targets(v)) for v in self._versions}
         self.table.setRowCount(len(self._versions))
         for row, version in enumerate(self._versions):
             older = self._versions[row + 1] if row + 1 < len(self._versions) else None
-            self._fill_row(row, version, older, flashes.get(version.id, []), locked)
+            self._fill_row(row, version, older, targets, flashes.get(version.id, []), locked)
         self._filling = False
         has_rows = bool(self._versions)
         self.rules.setText(rules_text(owner.library.versions.keep_auto()))
@@ -215,9 +257,8 @@ class VersionsTab(QWidget):
         if has_rows:
             freed = owner.library.versions.exclusive_size(firmware.id)
             self.footer.setText(footer_text(len(self._versions), freed))
-        header_height = self.table.horizontalHeader().sizeHint().height()
         self._fit_columns()
-        self.table.setFixedHeight(header_height + ROW_PX * len(self._versions) + 2)
+        self._fit_height()
         if typing is not None:
             self._restore_typing(*typing)
 
@@ -226,6 +267,7 @@ class VersionsTab(QWidget):
         row: int,
         version: Version,
         older: Version | None,
+        targets: Mapping[str, str],
         flashes: Sequence[tuple[str, str]],
         locked: bool,
     ) -> None:
@@ -236,18 +278,33 @@ class VersionsTab(QWidget):
         name.setCursorPosition(0)  # a name wider than its column shows its start
         name.setProperty("kind", "cell")
         name.setReadOnly(locked)
-        hint = tr(NAME_HINT)
-        name.setToolTip(f"{hint}\n{tr(ELF_KEPT)}" if elf_entry(version) is not None else hint)
+        tips = [tr(NAME_HINT)]
+        if version.params.project:
+            tips.append(tr(f"Project: {version.params.project}"))
+        if elf_entry(version) is not None:
+            tips.append(tr(ELF_KEPT))
+        name.setToolTip("\n".join(tips))
         name.editingFinished.connect(lambda v=version, w=name: self._rename(v, w))
         self.table.setCellWidget(row, NAME, _cell(name))
+        found = version_changes(version, older, target=lambda v: targets.get(v.id, ""))
+        shown = change_texts(found)
+        separator = tr(ITEM_SEPARATOR)
+        change = QTableWidgetItem(separator.join(shown))
+        runs: list[tuple[str, bool]] = []
+        for at, (item, text) in enumerate(zip(found, shown, strict=True)):
+            if at:
+                runs.append((separator, False))
+            runs.append((text, item.kind in MAJOR_CHANGES))
+        change.setData(RUNS_ROLE, runs)
         texts = (
             (0, seq, p.fg_3),
+            (TARGET, QTableWidgetItem(targets.get(version.id, "")), p.fg_2),
             (CREATED, QTableWidgetItem(minute(version.created_at)), p.fg_2),
             (GIT, QTableWidgetItem(version.git_describe or ""), p.fg_2),
             (APP, QTableWidgetItem(version.shown_app_version or ""), p.fg_2),
             (FRAMEWORK, QTableWidgetItem(shown_framework(version)), p.fg_2),
             (ORIGIN, QTableWidgetItem(tr(ORIGIN_LABELS[version.origin])), p.fg_3),
-            (CHANGES, QTableWidgetItem(changes(version, older)), p.fg_2),
+            (CHANGES, change, p.fg_2),
             (FLASHED, QTableWidgetItem(str(len(flashes)) if flashes else NO_FLASHES), p.fg_2),
         )
         for column, item, color in texts:
@@ -257,13 +314,16 @@ class VersionsTab(QWidget):
             tip = (
                 flashed_tooltip(flashes)
                 if column == FLASHED
+                else "\n".join(shown)
+                if column == CHANGES
                 else item.text()
-                if column in (GIT, APP, FRAMEWORK, CHANGES)
+                if column in (TARGET, GIT, APP, FRAMEWORK)
                 else ""
             )
             item.setToolTip(tip)
             self.table.setItem(row, column, item)
         note = QLineEdit(version.note)
+        note.setCursorPosition(0)  # like the name: a long note shows its start
         note.setProperty("kind", "cell")
         note.setPlaceholderText(tr("add note"))
         note.setReadOnly(locked)
@@ -397,9 +457,10 @@ class VersionsTab(QWidget):
 
     def _fit_columns(self) -> None:
         """Every column gets what its content wants (or the width the user dragged it to);
-        when that is too wide, Changes, Framework, PROJECT_VER, Git and Name give
-        way in that order (elided, the tooltip has the full text). Note gets NOTE_MIN_WIDTH
-        plus whatever is left, so the table never scrolls sideways."""
+        when that is too wide, the columns give way as _GIVE_WAY lists (elided, the tooltip
+        has the full text), never below a column's title (_steps()). Note
+        gets NOTE_MIN_WIDTH plus whatever is left; when even that does not fit, the table
+        scrolls sideways."""
         if self._firmware is None:
             return
         header = self.table.horizontalHeader()
@@ -414,7 +475,8 @@ class VersionsTab(QWidget):
         widths[NAME] = min(max(widths[NAME], self._name_width(), low), high)
         widths.update(self._chosen)
         spare = self.table.viewport().width() - sum(widths.values()) - NOTE_MIN_WIDTH
-        order = sorted(_GIVE_WAY, key=lambda pair: pair[0] in self._chosen)
+        # a width the user dragged to is kept the longest
+        order = sorted(self._steps(), key=lambda step: step[0] in self._chosen)
         for column, floor in order:
             if spare >= 0:
                 break
@@ -423,6 +485,10 @@ class VersionsTab(QWidget):
                 widths[column] -= give
                 spare += give
         widths[NOTE] = NOTE_MIN_WIDTH + max(spare, 0)
+        overflow = spare < 0
+        if overflow != self._overflow:
+            self._overflow = overflow
+            self._fit_height()
         for column in _DRAGGABLE:
             if column not in self._chosen:
                 self._auto[column] = widths[column]
@@ -432,6 +498,24 @@ class VersionsTab(QWidget):
                 self.table.setColumnWidth(column, width)
         finally:
             self._sizing = False
+
+    def _steps(self) -> list[tuple[int, int]]:
+        """_GIVE_WAY, each width at least the column's title (a header section does not end
+        in "...", it is cut off)."""
+        header = self.table.horizontalHeader()
+        return [(c, max(floor, header.sectionSizeHint(c))) for c, floor in _GIVE_WAY]
+
+    def _floors(self) -> dict[int, int]:
+        """Column -> the narrowest width it gives way to (the last of its _steps())."""
+        return {c: floor for c, floor in sorted(self._steps(), key=lambda s: -s[1])}
+
+    def _fit_height(self) -> None:
+        """All rows shown (the page scrolls, not the table), and the sideways scroll bar
+        below them while the columns are wider than the table."""
+        height = self.table.horizontalHeader().sizeHint().height() + ROW_PX * len(self._versions)
+        if self._overflow:
+            height += self.table.horizontalScrollBar().sizeHint().height()
+        self.table.setFixedHeight(height + 2)
 
     def _name_width(self) -> int:
         """Cell widgets do not take part in content sizing: the names are measured, in the
@@ -451,7 +535,7 @@ class VersionsTab(QWidget):
         if self._sizing or column not in _DRAGGABLE:
             return
         header = self.table.horizontalHeader()
-        floors = dict(_GIVE_WAY)
+        floors = self._floors()
         others = sum(
             floors.get(c, header.sectionSize(c))
             for c in range(len(self.COLUMNS))
@@ -472,9 +556,60 @@ class VersionsTab(QWidget):
         ui_settings.save_ints(self._owner.context.settings, COLUMN_WIDTHS, values)
 
 
-def _cell(widget: QWidget, left: int = 4) -> QWidget:
+def _cell(widget: QWidget, left: int = 0) -> QWidget:
     box = QWidget()
     row = QHBoxLayout(box)
     row.setContentsMargins(left, 0, 4, 0)
     row.addWidget(widget)
     return box
+
+
+class _ChangesDelegate(QStyledItemDelegate):
+    """Paints a Changes cell from its RUNS_ROLE parts: the major changes (the target, the
+    framework, the project) in the accent colour, the rest in the item's own colour, cut
+    off with "..." at the cell's end like the other cells."""
+
+    def __init__(self, table: QTableWidget, owner: Owner) -> None:
+        super().__init__(table)
+        self._table = table
+        self._owner = owner
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        runs = index.data(RUNS_ROLE)
+        if not runs:
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        widget = self._table
+        style = widget.style()
+        plain = opt.palette.text().color()
+        opt.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+        area = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, widget)
+        margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, widget) + 1
+        area = area.adjusted(margin, 0, -margin, 0)
+        metrics = opt.fontMetrics
+        accent = QColor(self._owner.palette.accent)
+        painter.save()
+        painter.setFont(opt.font)
+        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        x = area.left()
+        for text, major in runs:
+            room = area.right() + 1 - x
+            width = metrics.horizontalAdvance(text)
+            cut = width > room
+            if cut:  # the last part shown: it ends in "..."
+                text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(room, 0))
+                width = metrics.horizontalAdvance(text)
+            painter.setPen(accent if major else plain)
+            painter.drawText(QRect(x, area.top(), width, area.height()), align, text)
+            x += width
+            if cut:
+                break
+        painter.restore()

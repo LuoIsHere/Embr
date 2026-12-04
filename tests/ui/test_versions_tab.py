@@ -3,6 +3,7 @@ tracking firmware, names, notes and pins saved from the table, Back up this buil
 copy run at once, the dragged column widths kept, and the context menu (save as firmware,
 merge, pin, delete). git is never run; dialogs are answered by stand-ins."""
 
+import dataclasses
 import os
 import shutil
 from collections.abc import Callable
@@ -12,12 +13,12 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog, QLineEdit
+from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog, QLineEdit, QTableWidgetItem
 
 from embr.app import versions as app_versions
 from embr.app.merging import MergeOptions
 from embr.app.versions import Copied, Prepared
-from embr.core.versions import Origin, Version, VersionEntry, VersionParams
+from embr.core.versions import Origin, Version, VersionDraft, VersionEntry, VersionParams
 from embr.ui import dialogs
 from embr.ui.window import EmbrWindow
 from embr.ui.workspace.versions import (
@@ -32,6 +33,8 @@ from embr.ui.workspace.versions import (
     NOTE,
     ORIGIN,
     PINNED,
+    RUNS_ROLE,
+    TARGET,
     VersionsTab,
     changes,
     shown_framework,
@@ -98,10 +101,39 @@ def _type(edit: QLineEdit, text: str) -> None:
     edit.editingFinished.emit()
 
 
-def _text(tab: VersionsTab, row: int, column: int) -> str:
+def _item(tab: VersionsTab, row: int, column: int) -> QTableWidgetItem:
     item = tab.table.item(row, column)
     assert item is not None
-    return item.text()
+    return item
+
+
+def _text(tab: VersionsTab, row: int, column: int) -> str:
+    return _item(tab, row, column).text()
+
+
+def test_a_build_for_another_target_comes_first_in_the_changes(
+    window: EmbrWindow, tmp_path: Path
+) -> None:
+    firmware_id, _ = _tracked(window, tmp_path)
+    first = _backup(window, firmware_id)
+    draft = VersionDraft(
+        firmware_id=firmware_id,
+        created_at="2026-12-04T10:00:00",
+        origin=Origin.MANUAL,
+        digest="other",
+        params=dataclasses.replace(first.params, project="blink"),
+        entries=(),  # no image: the target is the version's chip
+        chip="esp32c3",
+    )
+    with window.context.database:
+        window.context.versions.insert(draft)
+    tab = _shown(window, firmware_id)
+    assert _text(tab, 0, TARGET) == "ESP32-C3"
+    runs = _item(tab, 0, CHANGES).data(RUNS_ROLE)
+    assert runs[0] == ("target ESP32-S3 → ESP32-C3", True)
+    assert ("project " + f"{first.params.project} → blink", True) in runs
+    assert not any(major for text, major in runs if text.endswith(".bin"))
+    assert _item(tab, 0, CHANGES).toolTip().splitlines()[0] == runs[0][0]
 
 
 def test_the_tab_is_shown_for_tracking_firmware_only(window: EmbrWindow, tmp_path: Path) -> None:
@@ -144,6 +176,8 @@ def test_rows_show_the_versions_newest_first(window: EmbrWindow, tmp_path: Path)
     assert _text(tab, 0, ORIGIN) == "manual"
     assert _text(tab, 0, FRAMEWORK) == f"ESP-IDF {second.params.idf_version}"
     assert _text(tab, 0, CHANGES) == "hello_esp32s3.bin"  # only the app changed
+    assert _item(tab, 0, CHANGES).data(RUNS_ROLE) == [("hello_esp32s3.bin", False)]
+    assert _text(tab, 0, TARGET) == "ESP32-S3"
     assert _text(tab, 1, CHANGES) == ""  # the first version has nothing to compare with
     assert _text(tab, 0, FLASHED) == NO_FLASHES
     assert tab.footer.text().startswith("2 versions · ") and tab.footer.text().endswith(
@@ -311,7 +345,7 @@ def test_dragged_column_widths_are_kept(window: EmbrWindow, tmp_path: Path) -> N
     tab.table.horizontalHeader().resizeSection(NAME, 150)  # as a user dragging the edge
     assert tab.table.columnWidth(NAME) == 150
 
-    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0"
+    assert window.context.settings.get("ui", COLUMN_WIDTHS) == "150,0,0,0,0,0,0,0,0"
     assert VersionsTab(window)._chosen == {NAME: 150}
 
 
@@ -499,9 +533,9 @@ def test_a_renamed_file_shows_old_and_new_names() -> None:
     boot = _entry("bootloader.bin", "bootloader", 0x0, "b")
     before = _version(boot, _entry("env_test.bin", "app", 0x10000, "a"))
     renamed = _version(boot, _entry("embr_renamed.bin", "app", 0x10000, "c"))
-    assert changes(renamed, before) == "env_test.bin \u2192 embr_renamed.bin"
+    assert changes(renamed, before, {}) == "env_test.bin \u2192 embr_renamed.bin"
     moved = _version(boot, _entry("embr_renamed.bin", "app", 0x20000, "c"))
-    assert changes(moved, before) == "embr_renamed.bin, env_test.bin"  # another address
+    assert changes(moved, before, {}) == "embr_renamed.bin, env_test.bin"  # another address
 
 
 # --- the kept ELF -----------------------------------------------------------------------

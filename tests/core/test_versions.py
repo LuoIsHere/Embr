@@ -17,6 +17,8 @@ from embr.core.versions import (
     KEEP_AUTO_DEFAULT,
     KEEP_AUTO_MAX,
     KEEP_AUTO_MIN,
+    Change,
+    ChangeKind,
     Origin,
     Version,
     VersionDraft,
@@ -24,12 +26,14 @@ from embr.core.versions import (
     VersionParams,
     VersionStore,
     base_name,
+    change_text,
     changes_text,
     default_name,
     elf_entry,
     flash_entries,
     is_renamed,
     keep_auto,
+    version_changes,
 )
 
 FW = "01JC00000000000000000000F1"
@@ -384,6 +388,64 @@ def test_a_kept_elf_is_no_change(store: VersionStore, connection: sqlite3.Connec
     third = _insert(store, connection, entries=(BOOT, APP))
     assert store.get(first.id) == first  # kept like any entry
     assert (flash_entries(first), elf_entry(first), elf_entry(third)) == ((BOOT, APP), elf, None)
-    changes = {"arrow": "->", "flash_settings": "flash settings"}
-    assert changes_text(second, first, **changes) == ""
-    assert changes_text(third, second, **changes) == ""
+    assert changes_text(second, first, arrow="->", words=WORDS) == ""
+    assert changes_text(third, second, arrow="->", words=WORDS) == ""
+
+
+WORDS = {
+    ChangeKind.TARGET: "target",
+    ChangeKind.PROJECT: "project",
+    ChangeKind.FLASH_SETTINGS: "flash settings",
+}
+
+
+def test_changes_list_the_build_facts_before_the_files(
+    store: VersionStore, connection: sqlite3.Connection
+) -> None:
+    first = _insert(store, connection, params=VersionParams(idf_version="v5.3", project="hello"))
+    new_app = dataclasses.replace(APP, sha256="c" * 64)
+    second = _insert(
+        store,
+        connection,
+        chip="esp32c3",
+        app_version="1.1",
+        entries=(BOOT, new_app),
+        params=VersionParams(idf_version="v6.1", project="blink", flash_size="8MB"),
+    )
+    assert version_changes(second, first) == (
+        Change(ChangeKind.TARGET, "ESP32-S3", "ESP32-C3"),
+        Change(ChangeKind.FRAMEWORK, "ESP-IDF v5.3", "ESP-IDF v6.1"),
+        Change(ChangeKind.PROJECT, "hello", "blink"),
+        Change(ChangeKind.APP_VERSION, "1.0", "1.1"),
+        Change(ChangeKind.FILE, "app.bin", "app.bin"),
+        Change(ChangeKind.FLASH_SETTINGS),
+    )
+    assert changes_text(second, first, arrow="->", words=WORDS) == (
+        "target ESP32-S3 -> ESP32-C3, ESP-IDF v5.3 -> ESP-IDF v6.1, project hello -> blink, "
+        "PROJECT_VER 1.0 -> 1.1, app.bin, flash settings"
+    )
+    assert version_changes(first, None) == ()
+
+
+def test_a_fact_only_one_version_knows_is_no_change(
+    store: VersionStore, connection: sqlite3.Connection
+) -> None:
+    first = _insert(store, connection, chip=None, app_version=None, params=VersionParams())
+    second = _insert(store, connection, params=VersionParams(project="hello"))
+    assert version_changes(second, first) == ()
+    # another chip alone is a different target, not other flash settings
+    third = _insert(store, connection, chip="esp32", params=VersionParams(project="hello"))
+    assert version_changes(third, second) == (Change(ChangeKind.TARGET, "ESP32-S3", "ESP32"),)
+    lines = {"esp32s3": "ESP32-S3", "esp32": "ESP32 v3"}
+    found = version_changes(third, second, target=lambda v: lines[v.chip or ""])
+    assert found == (Change(ChangeKind.TARGET, "ESP32-S3", "ESP32 v3"),)
+
+
+def test_change_texts() -> None:
+    def text(change: Change) -> str:
+        return change_text(change, arrow="->", words=WORDS)
+
+    assert text(Change(ChangeKind.FILE, "a.bin", "b.bin")) == "a.bin -> b.bin"
+    assert text(Change(ChangeKind.FILE, "", "new.bin")) == "new.bin"
+    assert text(Change(ChangeKind.FILE, "gone.bin", "")) == "gone.bin"
+    assert text(Change(ChangeKind.APP_VERSION, "1.0", "1.1")) == "PROJECT_VER 1.0 -> 1.1"

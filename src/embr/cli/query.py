@@ -25,7 +25,14 @@ from embr.cli.select import (
 from embr.core.firmware.model import Entry, Firmware, Source
 from embr.core.firmware.tracking import ResolveState
 from embr.core.serial import default_baud
-from embr.core.versions import Origin, Version, changes_text, framework_text, minute
+from embr.core.versions import (
+    ChangeKind,
+    Origin,
+    Version,
+    changes_text,
+    framework_text,
+    minute,
+)
 
 ORIGIN_TEXT = {Origin.MANUAL: "manual", Origin.AUTO: "auto", Origin.CLI: "CLI"}
 """As the Origin column of the Versions tab."""
@@ -255,11 +262,15 @@ def run_check(options: argparse.Namespace, out: Output) -> int:
 
 # ---- versions --------------------------------------------------------------------------
 
-FLASH_SETTINGS = "flash settings"
+CHANGE_WORDS = {
+    ChangeKind.TARGET: "target",
+    ChangeKind.PROJECT: "project",
+    ChangeKind.FLASH_SETTINGS: "flash settings",
+}
 
 
 def version_changes(version: Version, previous: Version | None) -> str:
-    return changes_text(version, previous, arrow="->", flash_settings=FLASH_SETTINGS)
+    return changes_text(version, previous, arrow="->", words=CHANGE_WORDS)
 
 
 def version_json(
