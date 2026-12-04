@@ -7,6 +7,8 @@ session). Importing it does not load PySide6.
 """
 
 import argparse
+import contextlib
+import ctypes
 import io
 import sys
 import traceback
@@ -88,6 +90,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     _utf8_streams()
     if not args:  # someone trying it out: what it is and what it does
         print(build_parser().format_help(), end="")
+        if own_console():  # opened by a double-click: the window would close at once
+            print("\nPress Enter to close.", end="", flush=True)
+            with contextlib.suppress(EOFError, KeyboardInterrupt):
+                input()
         return 0
     args = _version_command(args)
     out = Output(as_json="--json" in args)
@@ -103,6 +109,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:  # reported like any failure, with the trace for a bug report
         traceback.print_exc(file=sys.stderr)
         return out.error(CliError("failed", f"Internal error: {exc!r}"))
+
+
+def own_console() -> bool:
+    """The console window was made for this process alone, as Windows does when the
+    executable is double-clicked; then it closes as soon as the process ends. False in a
+    terminal (the shell shares the console), without a console, when input does not come
+    from the keyboard, and off Windows."""
+    if sys.platform != "win32" or not sys.stdin.isatty():
+        return False
+    processes = (ctypes.c_uint32 * 2)()
+    count = ctypes.WinDLL("kernel32").GetConsoleProcessList(processes, len(processes))
+    return count == 1
 
 
 def _version_command(args: list[str]) -> list[str]:

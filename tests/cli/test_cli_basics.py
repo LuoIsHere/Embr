@@ -66,6 +66,31 @@ def test_the_summary_is_the_package_description() -> None:
         assert tomllib.load(file)["project"]["description"] == about.SUMMARY
 
 
+@pytest.mark.parametrize("double_clicked", [True, False])
+def test_a_double_click_keeps_the_window_open(
+    run: Callable[..., Ran], monkeypatch: pytest.MonkeyPatch, double_clicked: bool
+) -> None:
+    """Opened by a double-click, embr-cli alone waits for Enter after its help, as its
+    console window closes with it; in a terminal it returns at once."""
+    asked: list[str] = []
+
+    def typed(*_args: object) -> str:
+        asked.append("input")
+        return ""
+
+    monkeypatch.setattr(cli, "own_console", lambda: double_clicked)
+    monkeypatch.setattr("builtins.input", typed)
+    ran = run()
+    assert ran.code == 0
+    assert ran.out.endswith("\nPress Enter to close.") == double_clicked
+    assert asked == (["input"] if double_clicked else [])
+
+
+def test_a_console_shared_or_not_typed_in_is_not_its_own() -> None:
+    """Under pytest input is not the keyboard (and a terminal would share the console)."""
+    assert cli.own_console() is False
+
+
 def test_the_banner_only_where_people_look(
     run: Callable[..., Ran], capsys: pytest.CaptureFixture[str]
 ) -> None:
