@@ -723,7 +723,7 @@ class EmbrWindow(FrameWindow):
             return
         settings = self._context.settings
         ui_settings.save_bytes(settings, "window", self.saveGeometry())
-        ui_settings.save_ints(settings, "columns", self.columns.sizes())
+        ui_settings.save_ints(settings, "columns", self.column_sizes())
         if self.workspace.isVisible():
             ui_settings.save_ints(settings, "log", self.center_split.sizes())
         ui_settings.save_flag(settings, "sidebar", self.sidebar_visible or self._auto_hidden)

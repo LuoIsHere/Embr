@@ -16,6 +16,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -25,6 +26,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QPixmap,
     QResizeEvent,
     QScreen,
     QShowEvent,
@@ -42,7 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from embr.i18n import tr
-from embr.ui import icons
+from embr.ui import icons, motion
 from embr.ui.theme import COPY_BUTTON_WIDTH, Palette
 from embr.ui.widgets import button, label, set_prop
 
@@ -339,6 +341,44 @@ def fit_inside(frame: QRect, area: QRect) -> QRect:
     return moved
 
 
+class SlideCover(QWidget):
+    """Covers the sidebar and centre columns while the sidebar opens or closes: two pictures
+    taken once at the start, the sidebar at its open width and the centre column as wide as
+    it is with the sidebar hidden, slide with the sidebar's edge. The columns under it are
+    laid out once, at the end; doing it on every frame (the tables refit their columns)
+    takes longer than a frame."""
+
+    def __init__(self, splitter: "LineSplitter", parent: QWidget) -> None:
+        # not a child of the splitter: a splitter takes every child widget for a column
+        super().__init__(parent)
+        self._splitter = splitter
+        self.sidebar = QPixmap()
+        self.center = QPixmap()
+        self.edge = 0
+        """Right end of the sidebar and its handle: 0 closed, sidebar width + HANDLE open."""
+        # it paints all of itself: nothing under it is painted first
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.hide()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        before, after, line, _ = self._splitter.colors(1)
+        painter = QPainter(self)
+        side = self.edge - HANDLE  # the sidebar's right end
+        painter.fillRect(0, 0, self.edge - HANDLE // 2, self.height(), QColor(before))
+        middle = self.edge - HANDLE // 2
+        painter.fillRect(middle, 0, self.width() - middle, self.height(), QColor(after))
+        width = round(self.sidebar.width() / self.sidebar.devicePixelRatio())
+        painter.drawPixmap(side - width, 0, self.sidebar)
+        painter.drawPixmap(self.edge, 0, self.center)
+        if self.edge > 0:
+            pen = QPen(QColor(line))
+            pen.setCosmetic(True)
+            pen.setWidth(0)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(middle, 0), QPointF(middle, self.height()))
+        painter.end()
+
+
 class FrameWindow(QMainWindow):
     """The window shell. Panels are set with set_panels(); the owner wires the rest."""
 
@@ -367,6 +407,15 @@ class FrameWindow(QMainWindow):
         self.setCentralWidget(root)
         self._user_hid_sidebar = False
         self._auto_hidden = False
+        self._sidebar_shown = True
+        """The sidebar's state, or the one it is moving to while it opens or closes."""
+        self._sidebar_width = SIDEBAR[1]
+        """Width the sidebar opens to: the one it had when it was last hidden."""
+        self._sidebar_motion = QVariantAnimation(self)
+        self._sidebar_motion.setEasingCurve(motion.IN_OUT)
+        self._sidebar_motion.valueChanged.connect(self._sidebar_frame)
+        self._sidebar_motion.finished.connect(self._sidebar_settled)
+        self._cover = SlideCover(self.columns, root)
         self.columns.reset_requested.connect(self._reset_column)
         self.topbar.sidebar_button.clicked.connect(self.toggle_sidebar)
         app = QApplication.instance()
@@ -449,24 +498,98 @@ class FrameWindow(QMainWindow):
 
     @property
     def sidebar_visible(self) -> bool:
-        """Shown or to be shown: the sidebar's own state, not isVisible(), which is False for
-        every widget until the window is shown (the layout is restored before that)."""
-        return not self.sidebar.isHidden()
+        """Shown or to be shown: the state the sidebar is in or moving to, not isVisible(),
+        which is False for every widget until the window is shown (the layout is restored
+        before that)."""
+        return self._sidebar_shown
+
+    def column_sizes(self) -> list[int]:
+        """The column widths to save: the sidebar's is the width it opens to while it is
+        hidden, and the one it moves to while it opens or closes."""
+        self.settle_sidebar()
+        sizes = self.columns.sizes()
+        if not self._sidebar_shown:
+            sizes[1] += sizes[0]
+            sizes[0] = self._sidebar_width
+            sizes[1] -= sizes[0]
+        return sizes
 
     def toggle_sidebar(self) -> None:
-        show = not self.sidebar_visible
+        """Ctrl+B and the top bar button: the sidebar opens or closes with an animation (from
+        where it is when it is moving)."""
+        show = not self._sidebar_shown
         self._user_hid_sidebar = not show
         self._auto_hidden = False
-        self._set_sidebar(show)
+        self._set_sidebar(show, animate=True)
 
-    def _set_sidebar(self, show: bool) -> None:
-        self.sidebar.setVisible(show)
+    def settle_sidebar(self) -> None:
+        """End an opening or closing sidebar at its target state."""
+        if self._sidebar_motion.state() == QVariantAnimation.State.Running:
+            self._sidebar_motion.stop()
+            self._sidebar_settled()
+
+    def _set_sidebar(self, show: bool, *, animate: bool = False) -> None:
+        moving = self._sidebar_motion.state() == QVariantAnimation.State.Running
+        if not show and self._sidebar_shown and not moving and not self.sidebar.isHidden():
+            self._sidebar_width = max(self.columns.sizes()[0], SIDEBAR[0])
+        self._sidebar_shown = show
         self.topbar.sidebar_button.setToolTip(
             tr("Hide sidebar (Ctrl+B)") if show else tr("Show sidebar (Ctrl+B)")
         )
+        ms = motion.duration(motion.SLOW)
+        if not animate or ms == 0 or not self.isVisible():
+            self._sidebar_motion.stop()
+            self._sidebar_settled()
+        else:
+            if not moving:
+                self._cover_columns()
+            opened = self._sidebar_width + HANDLE
+            start, end = self._cover.edge, opened if show else 0
+            self._sidebar_motion.stop()
+            self._sidebar_motion.setStartValue(start)
+            self._sidebar_motion.setEndValue(end)
+            # turned back halfway: only the rest of the way, at the same speed
+            self._sidebar_motion.setDuration(max(1, round(ms * abs(end - start) / opened)))
+            self._sidebar_motion.start()
         self.sidebar_toggled.emit(show)
 
+    def _cover_columns(self) -> None:
+        """Take the pictures of SlideCover with the sidebar hidden under it (the centre at its
+        widest) and lay the cover over the sidebar and centre columns."""
+        cover, sidebar = self._cover, self.sidebar
+        height = self.columns.height()
+        cover.edge = 0 if sidebar.isHidden() else self.columns.sizes()[0] + HANDLE
+        sidebar.resize(self._sidebar_width, height)
+        cover.sidebar = sidebar.grab()
+        sidebar.hide()
+        # the centre at its new width now, not when the posted layout events come
+        self.columns.refresh()
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+        cover.center = self.center.grab()
+        origin = self.columns.geometry().topLeft()
+        cover.setGeometry(origin.x(), origin.y(), self.center.geometry().right() + 1, height)
+        cover.raise_()
+        cover.show()
+
+    def _sidebar_frame(self, edge: object) -> None:
+        self._cover.edge = int(edge) if isinstance(edge, (int, float)) else 0
+        self._cover.update()
+
+    def _sidebar_settled(self) -> None:
+        """The columns as the sidebar's state says, the cover gone."""
+        cover = self._cover
+        cover.hide()
+        cover.sidebar = cover.center = QPixmap()
+        cover.edge = 0
+        if self._sidebar_shown == self.sidebar.isHidden():
+            self.sidebar.setVisible(self._sidebar_shown)
+            if self._sidebar_shown:
+                sizes = self.columns.sizes()
+                rest = sum(sizes) - self._sidebar_width - sizes[2]
+                self.columns.setSizes([self._sidebar_width, rest, sizes[2]])
+
     def resizeEvent(self, event: QResizeEvent) -> None:
+        self.settle_sidebar()  # the pictures are of the old size
         super().resizeEvent(event)
         narrow = self.width() < AUTO_HIDE_WIDTH
         if narrow and self.sidebar_visible and not self._user_hid_sidebar:
