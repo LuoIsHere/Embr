@@ -2,7 +2,7 @@
 
 import contextlib
 import html
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -389,6 +389,9 @@ class EmbrWindow(FrameWindow):
 
     def is_locked(self, firmware_id: str) -> bool:
         return self.ops.running_firmware_id == firmware_id
+
+    def flashed_elsewhere(self, firmware_ids: Iterable[str]) -> bool:
+        return self.library_actions.flashed_elsewhere(firmware_ids)
 
     def busy(self) -> bool:
         return self.ops.busy

@@ -6,7 +6,7 @@ import dataclasses
 import html
 import re
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +22,7 @@ from embr.app.flashplan import PlanError
 from embr.app.library import AlreadyTrackedError, TrackingEntriesError
 from embr.app.locations import firmware_location
 from embr.app.merging import Merger
+from embr.app.operations import firmware_in_jobs
 from embr.app.packages import Packager, Placement
 from embr.app.tracking import BuildChangedError
 from embr.app.versions import BackupAbandonedError, Copied, Prepared
@@ -238,6 +239,8 @@ class LibraryActions:
             self._follow_env(firmware_id)
             return
         elif name == "delete":
+            if self.flashed_elsewhere([firmware_id]):
+                return
             lines = [tr(f"Delete <b>{html.escape(firmware.name)}</b>?"), tr(dialogs.ARCHIVE_KEPT)]
             count = len(self._window.context.versions.for_firmware(firmware_id))
             if count:
@@ -247,7 +250,7 @@ class LibraryActions:
                     else tr(f"Its {count} versions are deleted too.")
                 )
             accepted, _ = dialogs.confirm(self._window, tr("Delete firmware"), lines, tr("Delete"))
-            if not accepted:
+            if not accepted or self.flashed_elsewhere([firmware_id]):
                 return
             self._window.library.delete_firmware(firmware_id)
             self._window.note("warning", f"[firmware] '{firmware.name}' deleted")
@@ -314,6 +317,33 @@ class LibraryActions:
         except (KeyError, ValueError):  # the project changed under the drag
             pass
         self._window.refresh_tree()
+
+    def flashed_elsewhere(self, firmware_ids: Iterable[str]) -> bool:
+        """True, after a notice, when another Embr process (a command line) is flashing one
+        of the firmware: deleting it, its versions or its project would remove files the job
+        reads. Asked right before such a change, not on every redraw (it reads the port
+        locks); a job of this window locks the firmware already (is_locked())."""
+        jobs = firmware_in_jobs(self._window.context.paths)
+        for firmware_id in firmware_ids:
+            port = jobs.get(firmware_id)
+            if port is None:
+                continue
+            try:
+                name = self._window.library.firmware(firmware_id).name
+            except KeyError:
+                continue
+            dialogs.notice(
+                self._window,
+                tr("Being flashed"),
+                [
+                    tr(
+                        f"<b>{html.escape(name)}</b> is being flashed on {port} by another Embr "
+                        "process (for example the CLI). Try again when it has finished."
+                    )
+                ],
+            )
+            return True
+        return False
 
     def read_only_notice(self, name: str) -> None:
         """Firmware or project written by a newer Embr: shown, never changed."""
@@ -526,6 +556,8 @@ class LibraryActions:
             window.select_firmware(created.id)
             return
         elif name == "delete":
+            if self.flashed_elsewhere([firmware.id]):
+                return
             freed = versions.freed_by([version.id])
             accepted, _ = dialogs.confirm(
                 window,
@@ -543,7 +575,7 @@ class LibraryActions:
                 ],
                 tr("Delete"),
             )
-            if not accepted:
+            if not accepted or self.flashed_elsewhere([firmware.id]):
                 return
             versions.delete([version.id])
             window.note("warning", f"[version] {label} deleted")
@@ -561,6 +593,8 @@ class LibraryActions:
             return
         if window.is_locked(firmware_id) or firmware.read_only:
             return
+        if self.flashed_elsewhere([firmware_id]):
+            return
         versions = window.library.versions
 
         def candidates(keep: int | None, before: str | None) -> tuple[list[Version], list[Version]]:
@@ -573,7 +607,7 @@ class LibraryActions:
             freed_by=versions.freed_by,
         )
         chosen = dialogs.clean_versions(window, choices, date.today())
-        if not chosen:
+        if not chosen or self.flashed_elsewhere([firmware_id]):
             return
         versions.delete(chosen)
         count = len(chosen)

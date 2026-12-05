@@ -1,5 +1,6 @@
 """What the panels need from the main window, so they do not import it."""
 
+from collections.abc import Iterable
 from typing import Protocol
 
 from embr.app.context import AppContext
@@ -41,6 +42,11 @@ class Owner(Protocol):
 
     def is_locked(self, firmware_id: str) -> bool:
         """True while the firmware is being flashed (editing is locked)."""
+        ...
+
+    def flashed_elsewhere(self, firmware_ids: Iterable[str]) -> bool:
+        """True, after a notice, when another Embr process is flashing one of them; asked
+        right before deleting."""
         ...
 
     def busy(self) -> bool:

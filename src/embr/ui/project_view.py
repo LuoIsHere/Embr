@@ -289,7 +289,10 @@ class ProjectView(QScrollArea):
         project = self._project
         if project is None or self._job_running():
             return
-        count = len(self._owner.library.project_firmware(project.id))
+        members = [f.id for f in self._owner.library.project_firmware(project.id)]
+        if self._owner.flashed_elsewhere(members):
+            return
+        count = len(members)
         shown = html.escape(project.name)
         if count == 0:  # nothing to keep or delete with it
             accepted, delete_all = dialogs.confirm(
@@ -308,7 +311,7 @@ class ProjectView(QScrollArea):
                 tr("Delete project"),
                 checkbox=tr("Also delete all firmware in this project"),
             )
-        if not accepted:
+        if not accepted or self._owner.flashed_elsewhere(members):
             return
         self._owner.library.delete_project(project.id, delete_firmware=delete_all)
         kept = "with its firmware" if delete_all else "; firmware kept as standalone"
