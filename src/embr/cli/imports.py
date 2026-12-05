@@ -12,6 +12,7 @@ from embr.cli.select import brief, firmware_path, place
 from embr.core.firmware.import_idf import IdfBuildError
 from embr.core.firmware.import_pio import PioBuildError
 from embr.core.firmware.model import Firmware
+from embr.core.storage.names import check_name
 
 PIO_INI = "platformio.ini"
 
@@ -66,6 +67,12 @@ def run_import(options: argparse.Namespace, out: Output) -> int:
     count = len(pio[1]) if pio is not None else 1
     if options.name is not None and count != 1:
         raise CliError("usage", "--name names one firmware; leave it out.", status="usage")
+    # checked before anything is made: a refused name leaves the library as it was
+    name = (options.name or "").strip()  # empty: the name the build gives
+    try:
+        check_name(name)
+    except ValueError as exc:
+        raise CliError("usage", f"{exc}.", status="usage") from exc
     with session.data() as data:
         library = data.library
         placement = place(data, options.project, options.group)
@@ -74,7 +81,7 @@ def run_import(options: argparse.Namespace, out: Output) -> int:
                 created = [
                     library.import_idf(
                         path,
-                        name=options.name or "",
+                        name=name,
                         project_id=placement.project_id,
                         device=placement.group,
                     )
@@ -83,8 +90,8 @@ def run_import(options: argparse.Namespace, out: Output) -> int:
                 created = library.import_pio(
                     pio[0], pio[1], project_id=placement.project_id, device=placement.group
                 )
-                if options.name is not None:
-                    created = [library.rename_firmware(created[0].id, options.name)]
+                if name:
+                    created = [library.rename_firmware(created[0].id, name)]
         except AlreadyTrackedError as exc:
             placement.undo(library)
             tracked = library.firmware(exc.firmware_id)

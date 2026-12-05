@@ -96,6 +96,18 @@ def test_move(run: Callable[..., Ran], setup: Setup) -> None:
     assert (missing.code, missing.json["error"]["code"]) == (2, "not_found")
 
 
+def test_move_into_a_new_group_checks_its_name(run: Callable[..., Ran], setup: Setup) -> None:
+    """A group is a part of PROJECT/GROUP/NAME: a new one follows the name rule, as for
+    project add-group; nothing is moved or added when it does not."""
+    bad = run("firmware", "move", setup.firmware, "--project", "Lab", "--group", "x/y", "--json")
+    assert (bad.code, bad.json["error"]["code"]) == (2, "usage"), bad.out
+    projects = run("list", "--json").json["data"]["projects"]
+    assert next(p for p in projects if p["name"] == "Lab")["groups"] == []
+    assert run("show", setup.firmware, "--json").json["data"]["path"] == ("Station/board/hello")
+    ran = run("firmware", "move", setup.firmware, "--project", "Station", "--group", "board")
+    assert ran.code == 0, ran.out
+
+
 def test_versions(run: Callable[..., Ran], setup: Setup) -> None:
     ran = run("build-version", "rename", "Station/board/hello", "1", "v1.3", "--json")
     assert ran.code == 0, ran.out

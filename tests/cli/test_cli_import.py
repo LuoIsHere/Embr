@@ -3,6 +3,7 @@ group made when missing (and removed again when the import fails), a build follo
 already, and which PlatformIO paths need --env. The PlatformIO import itself is
 Library.import_pio, covered by tests/app."""
 
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from cli_testkit import Ran, gui_data, idf_copy
 
 from embr.app import versions as app_versions
 from embr.core.storage.paths import AppPaths
+
+PIO_PROJECT = Path(__file__).parents[1] / "fixtures" / "pio" / "arduino_esp32_16mb"
 
 
 @pytest.fixture(autouse=True)
@@ -96,3 +99,21 @@ def test_which_paths_take_env(run: Callable[..., Ran], root: AppPaths, tmp_path:
         ran = run("import", *args, "--json")
         assert (ran.code, ran.json["error"]["code"]) == (2, "usage"), args
     assert _projects(root) == []
+
+
+@pytest.mark.parametrize("kind", ["idf", "pio"])
+def test_a_name_it_cannot_have_is_refused_before_anything_is_made(
+    run: Callable[..., Ran], root: AppPaths, tmp_path: Path, kind: str
+) -> None:
+    """Checked before the import for both kinds of build: a PlatformIO firmware is named
+    after it is made, which would otherwise leave it behind."""
+    if kind == "idf":
+        build = ("--build-dir", str(idf_copy(tmp_path / "hello")))
+    else:
+        project = tmp_path / "pio"
+        shutil.copytree(PIO_PROJECT, project)
+        build = ("--build-dir", str(project), "--env", "esp32dev")
+    ran = run("import", *build, "--name", "a/b", "--project", "Station", "--json")
+    assert (ran.code, ran.json["error"]["code"]) == (2, "usage"), ran.out
+    assert _projects(root) == []
+    assert list(root.firmwares.glob("*.toml")) == []

@@ -540,8 +540,10 @@ class Library:
     ) -> Firmware:
         """New fixed firmware. In a project it copies the project defaults; standalone it
         uses default-reset / hard-reset. An empty name becomes UNTITLED. ValueError for a
-        character a name cannot contain (storage.names)."""
+        character a name cannot contain (storage.names), in the name or in a new group."""
         name = check_name(name.strip()) or UNTITLED
+        if project_id is not None:
+            self._check_new_group(project_id, device)
         if project_id is None:
             return self._ctx.firmware.create(name)
         return self._ctx.projects.create_firmware(
@@ -556,12 +558,21 @@ class Library:
         return firmware
 
     def move_firmware(self, firmware_id: str, project_id: str | None, device: str = "") -> Firmware:
-        """Into a project and group (unknown groups are added) or out to standalone."""
+        """Into a project and group (unknown groups are added) or out to standalone.
+        ValueError for a new group whose name a name cannot have."""
+        if project_id is not None:
+            self._check_new_group(project_id, device)
         firmware = self._ctx.projects.move_firmware(
             self._ctx.firmware, firmware_id, project_id, device
         )
         self._tracker.invalidate(firmware_id)
         return firmware
+
+    def _check_new_group(self, project_id: str, device: str) -> None:
+        """A group the firmware brings into its project follows the rule of add_group: a
+        group is a path part (PROJECT/GROUP/NAME). An existing group is used as it is."""
+        if device and device not in self._ctx.projects.get(project_id).devices:
+            check_name(device)
 
     def duplicate_firmware(self, firmware_id: str) -> Firmware:
         """Copy in the same project and group named "<name> copy" (made unique), with new
