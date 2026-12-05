@@ -294,7 +294,8 @@ class FirmwareTree(QTreeWidget):
         """What the highlighted drop row stands for, to find its new row after a rebuild."""
         self.sortable = True
         self.manual = True
-        """The sidebar shows the manual order: firmware rows can be reordered."""
+        """The sidebar shows the manual order: projects, groups and firmware rows can be
+        reordered."""
         self.read_only: frozenset[str] = frozenset()
         self.colors = Colors(LIGHT.chrome, LIGHT.raised, LIGHT.line_strong, LIGHT.accent_soft)
         self._sort: _Sort | None = None
@@ -578,10 +579,10 @@ class FirmwareTree(QTreeWidget):
         current.deleteLater()
 
     def _can_sort(self, node: Node) -> bool:
-        if not self.sortable:
+        if not self.sortable or not self.manual:  # an automatic order is never rearranged
             return False
         if node.kind == "firmware":
-            return self.manual and node.firmware_id is not None
+            return node.firmware_id is not None
         if node.project_id is None:
             return False
         if node.kind == "project":

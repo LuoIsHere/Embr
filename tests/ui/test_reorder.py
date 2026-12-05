@@ -403,14 +403,28 @@ def test_a_firmware_dragged_onto_another_group_moves_there_last(window: EmbrWind
     assert _in_group(window, project_id, "Radio") == ["radio-fw", "radio-z", "main-fw"]
 
 
-def test_firmware_rows_are_not_reordered_in_an_automatic_order(window: EmbrWindow) -> None:
+def test_no_row_is_reordered_in_an_automatic_order(window: EmbrWindow) -> None:
+    """Projects and groups as well as firmware: dragging them in an automatic order would
+    rewrite the manual order the sidebar returns to."""
     _station(window)
     tree = _shown(window)
-    firmware = tree.node(_firmware_row(tree, "main-fw"))
-    assert firmware is not None and tree._can_sort(firmware)  # pyright: ignore[reportPrivateUsage]
+    rows = [
+        _firmware_row(tree, "main-fw"),
+        _row(tree, "group", "Radio"),
+        _row(tree, "project", "Station"),
+    ]
+    nodes = [tree.node(row) for row in rows]
+    assert all(n is not None and tree._can_sort(n) for n in nodes)  # pyright: ignore[reportPrivateUsage]
 
     window.sidebar_panel.set_sort(SortMode.NAME)
-    assert not tree._can_sort(firmware)  # pyright: ignore[reportPrivateUsage]
+    tree = _shown(window)
+    rows = [
+        _firmware_row(tree, "main-fw"),
+        _row(tree, "group", "Radio"),
+        _row(tree, "project", "Station"),
+    ]
+    nodes = [tree.node(row) for row in rows]
+    assert not any(n is not None and tree._can_sort(n) for n in nodes)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_drag_keeps_the_selection(window: EmbrWindow) -> None:
