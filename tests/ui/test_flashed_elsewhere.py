@@ -45,7 +45,10 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(dialogs, "notice", notice)
     monkeypatch.setattr(dialogs, "confirm", confirm)
-    monkeypatch.setattr(dialogs, "clean_versions", lambda *_a, **_k: ["all"])
+    def clean_versions(*_args: object, **_kwargs: object) -> list[str]:
+        return ["all"]
+
+    monkeypatch.setattr(dialogs, "clean_versions", clean_versions)
     return titles
 
 
