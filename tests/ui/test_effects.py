@@ -28,6 +28,19 @@ def test_the_switch_knob_follows_the_state(qapp: QCoreApplication) -> None:
     assert switch._position == 0.0  # pyright: ignore[reportPrivateUsage]
 
 
+def test_a_switch_set_with_signals_blocked_is_drawn_in_its_state(
+    qapp: QCoreApplication,
+) -> None:
+    """A stored setting is shown without signals; the knob must still be drawn on."""
+    switch = Switch()
+    switch.resize(switch.sizeHint())
+    switch.blockSignals(True)
+    switch.setChecked(True)
+    switch.blockSignals(False)
+    switch.grab()  # paints
+    assert switch._position == 1.0  # pyright: ignore[reportPrivateUsage]
+
+
 def test_fades_are_off_in_tests_and_short_when_the_system_turns_animations_off() -> None:
     assert motion.fade(motion.SLOW) == 0  # the tests' override
     motion.set_override(None)

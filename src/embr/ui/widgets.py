@@ -452,6 +452,10 @@ class Switch(QAbstractButton):
         track = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         on = QColor(self._on if self.isEnabled() else self._dim)
         off = QColor(self._off)
+        if self._slide.state() != QVariantAnimation.State.Running:
+            # setChecked() with signals blocked (a stored setting shown silently) skips
+            # _toggled; the knob then follows the checked state itself
+            self._position = 1.0 if self.isChecked() else 0.0
         t = self._position
         color = QColor.fromRgbF(
             off.redF() + (on.redF() - off.redF()) * t,
