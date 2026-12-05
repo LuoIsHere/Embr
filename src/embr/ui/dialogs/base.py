@@ -43,7 +43,11 @@ class Dialog(QDialog):
         self._scrim: effects.Scrim | None = None
         self.ok = button(ok, "danger-small" if danger else "accent-small")
         self.cancel = button(tr("Cancel"))
-        self.ok.setDefault(True)
+        if danger:  # Enter right after the dialog opens must not delete anything
+            self.cancel.setDefault(True)
+            self.cancel.setFocus()
+        else:
+            self.ok.setDefault(True)
         self.ok.clicked.connect(self._accept)
         self.cancel.clicked.connect(self.reject)
         actions = QHBoxLayout()
