@@ -16,6 +16,7 @@ from embr.app.context import open_context
 from embr.core.storage.paths import AppPaths, prepare
 from embr.i18n import Language, current, set_language
 from embr.ui import motion
+from embr.ui.adapters.settings import save_flag
 from embr.ui.frame import FIRST_SIZE
 from embr.ui.window import EmbrWindow
 
@@ -42,6 +43,9 @@ def window(qapp: QCoreApplication, tmp_path: Path) -> Iterator[EmbrWindow]:
     paths = AppPaths(tmp_path / "Embr")
     prepare(paths)
     context = open_context(paths)
+    # the offscreen screen is too narrow for the sidebar's column, which would leave it
+    # floating; the tests start as on a common desktop screen, with the sidebar pinned
+    save_flag(context.settings, "sidebar_pinned", True)
     shown = EmbrWindow(context)
     # The offscreen screen is 800x800, which would cap a first start at the smallest window;
     # the tests lay out at the size a first start gets on a common desktop screen.

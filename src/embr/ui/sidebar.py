@@ -894,6 +894,8 @@ class Sidebar(QWidget):
     """See FirmwareTree.groups_reordered."""
     firmware_reordered = Signal(list)
     """See FirmwareTree.firmware_reordered."""
+    pin_clicked = Signal(bool)
+    """The pin was clicked: True to pin the sidebar, False to unpin it."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -938,11 +940,19 @@ class Sidebar(QWidget):
         self.new_menu.addSeparator()
         self.new_menu.addAction(tr("New project"), self.new_project.emit)
         self.new_button.clicked.connect(self._open_new_menu)
+        self.pin_button = button("", "ghost")
+        self.pin_button.clicked.connect(lambda: self.pin_clicked.emit(not self._pinned))
+        self._pinned = True
+        self._can_pin = True
         self.tree = FirmwareTree()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 4, 0)
         layout.setSpacing(6)
-        layout.addWidget(self.search)
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        top.addWidget(self.search, 1)
+        top.addWidget(self.pin_button)
+        layout.addLayout(top)
         layout.addWidget(self.new_button)
         layout.addWidget(self.tree, 1)
         self._search_timer = QTimer(self)
@@ -976,6 +986,7 @@ class Sidebar(QWidget):
         self._palette = p
         self._search_icon.setIcon(icons.icon("search", p.fg_3, 14))
         self._paint_sort()
+        self._paint_pin()
         self.new_button.setIcon(icons.icon("plus", p.fg_2, 14, hover_color=p.fg))
         self.tree.colors = Colors(p.chrome, p.raised, p.line_strong, p.accent_soft, p.sel_inactive)
         self._built = None
@@ -1012,6 +1023,29 @@ class Sidebar(QWidget):
         text = tr("Sort: {0}").format(tr(SORT_LABELS[self._sort]))
         self.sort_action.setToolTip(text)
         self.sort_action.setText(text)
+
+    def show_pin(self, pinned: bool, can_pin: bool) -> None:
+        """The pin's state: pinned (accent colour) or not; an unpinned sidebar cannot be
+        pinned while the window is too narrow for its column."""
+        self._pinned, self._can_pin = pinned, can_pin
+        self._paint_pin()
+
+    def _paint_pin(self) -> None:
+        p = self._palette
+        side = self.search.sizeHint().height()
+        self.pin_button.setFixedSize(side, side)
+        enabled = self._pinned or self._can_pin
+        self.pin_button.setEnabled(enabled)
+        if not enabled:
+            color, tip = p.fg_dis, tr("The window is too narrow to pin the sidebar.")
+        elif self._pinned:
+            color, tip = p.accent, tr("Unpin sidebar")
+        else:
+            color, tip = p.fg_3, tr("Pin sidebar")
+        self.pin_button.setIcon(
+            icons.icon("pin", color, 14, hover_color=p.fg, disabled_color=color)
+        )
+        self.pin_button.setToolTip(tip)
 
     def _open_sort_menu(self) -> None:
         right = self.search.mapToGlobal(QPoint(self.search.width(), self.search.height() + 4))

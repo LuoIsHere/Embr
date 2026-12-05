@@ -201,6 +201,9 @@ class Appearance:
             {1: (p.chrome, p.content), 2: (p.content, p.content)}, p.line, p.line_strong
         )
         window.center_split.set_colors({1: (p.content, p.log_bg)}, p.line, p.line_strong)
+        shadow = effects.css_color(p.scrim)
+        shadow.setAlphaF(shadow.alphaF() / 2)  # the scrim of a dialog dims; this only lifts
+        window.set_float_colors(p.line_strong, shadow)
         self._window.sidebar_panel.apply_palette(self.palette)
         self._window.connection.apply_palette(self.palette)
         self._window.log_panel.apply_palette(self.palette)
@@ -214,8 +217,13 @@ class Appearance:
         log = ui_settings.load_ints(settings, "log")
         if log is not None and len(log) == 2:
             self._window.center_split.setSizes(log)
-        if not ui_settings.load_flag(settings, "sidebar", True):
-            self._window.toggle_sidebar()
+        window = self._window
+        pinned = ui_settings.load_flag(settings, "sidebar_pinned", window.screen_fits_sidebar())
+        window.restore_sidebar(
+            pinned,
+            ui_settings.load_flag(settings, "sidebar", True),
+            columns[0] if columns is not None and len(columns) == 3 else None,
+        )
 
     def allow_restart(self) -> None:
         """A job ended: an open language dialog may offer Restart now."""

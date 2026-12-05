@@ -195,11 +195,13 @@ class EmbrWindow(FrameWindow):
         self.log_panel.log_folder_clicked.connect(self._open_log_folder)
         self.ports.changed.connect(self.right_panel.ports_changed)
         self.topbar.menu_button.clicked.connect(self.appearance.window_menu)
+        self.sidebar_panel.pin_clicked.connect(self.set_pinned)
+        self.pin_changed.connect(self.sidebar_panel.show_pin)
         for keys, slot in (
             ("Ctrl+B", self.toggle_sidebar),
             ("Ctrl+Return", self.jobs.flash_shortcut),
             ("Ctrl+Enter", self.jobs.flash_shortcut),
-            ("Esc", self.jobs.escape),
+            ("Esc", self._escape),
             ("F2", lambda: self.firmware_action("rename")),
         ):
             shortcut = QShortcut(QKeySequence(keys), self)
@@ -586,6 +588,11 @@ class EmbrWindow(FrameWindow):
         self.pages.setCurrentWidget(self.empty_view)
         return
 
+    def _escape(self) -> None:
+        """Esc closes the floating sidebar first; otherwise it is the jobs' (cancel)."""
+        if not self.dismiss_sidebar():
+            self.jobs.escape()
+
     def _empty_hint(self, sidebar_shown: bool) -> None:
         """The empty page points at New in the sidebar, or first at the sidebar itself."""
         self.empty_hint.setText(
@@ -744,7 +751,8 @@ class EmbrWindow(FrameWindow):
         ui_settings.save_ints(settings, "columns", self.column_sizes())
         if self.workspace.isVisible():
             ui_settings.save_ints(settings, "log", self.center_split.sizes())
-        ui_settings.save_flag(settings, "sidebar", self.sidebar_visible or self._auto_hidden)
+        ui_settings.save_flag(settings, "sidebar", self.sidebar_open_when_pinned)
+        ui_settings.save_flag(settings, "sidebar_pinned", self.sidebar_pinned)
         self.ports.blockSignals(True)
         # nothing of this window runs after it closed (its data may be closed next)
         self._closed = True
