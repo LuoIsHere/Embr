@@ -22,6 +22,7 @@ import release_kit as kit
 from embr import main as embr_main
 from embr.app.context import open_context
 from embr.app.library import Library
+from embr.core.storage.database import DB_SCHEMA_VERSION
 from embr.core.storage.paths import AppPaths, prepare
 from embr.i18n import Language
 
@@ -96,7 +97,9 @@ def test_startup_clears_temp_and_keeps_logs_and_data(
     listing = kit.user_folder_listing()
     with _launch(program, sentinels, tmp_path) as process:
         assert process.wait_main_window() is not None, process.stderr()
-        assert sorted(p.name for p in (root / "temp").iterdir()) == ["embr.lock"]
+        locks = AppPaths(root)  # the instance lock and the documents lock stay in temp/
+        expected = sorted([locks.lock_file.name, locks.documents_lock.name])
+        assert sorted(p.name for p in (root / "temp").iterdir()) == expected
         for path, content in logs.items():
             assert path.read_bytes() == content
         for rel, content in data.items():
@@ -174,7 +177,7 @@ def test_v1_database_migrated_on_start_with_backup(
     assert backups[0].parent.parent == root / "data" / "backup"  # backup/<timestamp>/
     connection = sqlite3.connect(root / "data" / "embr.sqlite")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (DB_SCHEMA_VERSION,)
         rows = connection.execute("SELECT id, operation, firmware_name FROM flash_records")
         assert rows.fetchall() == [("01JC0000000000000000000001", "flash", "Sample firmware")]
     finally:
