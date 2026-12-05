@@ -802,7 +802,9 @@ def start_embr(root: Path, language: Any = None, *, show: bool = True) -> EmbrAp
     (embr.i18n.set_language(effective(stored, system))), EmbrWindow shown. `language`
     (embr.i18n.Language) is stored in settings.ini first, as the Language menu does, so
     the stored choice and the shown language agree; None keeps what is stored.
-    Fonts and the theme are applied by EmbrWindow itself (apply_theme)."""
+    Fonts and the theme are applied by EmbrWindow itself (apply_theme). The quick start
+    guide is not offered (EmbrWindow.offer_guide), as it would stand in front of every
+    test; a child process (EmbrProcess) offers it, see mark_guide_seen()."""
     from PySide6.QtCore import QLocale
 
     from embr.app.context import open_context
@@ -2219,6 +2221,17 @@ def store_language(root: Path, language: Any) -> None:
     settings = Settings(root / "settings.ini", root / "data" / "backup")
     ui_settings.save_choice(settings, SETTINGS_KEY, str(language.value))
     settings.save()
+
+
+def mark_guide_seen(root: Path) -> None:
+    """Record in root/settings.ini that the quick start guide was seen, as closing it
+    does. Otherwise a child process on a folder without that record opens the guide over
+    its window at startup; EmbrProcess.close() closes it first, but a test that works
+    the window before closing it needs this."""
+    from embr.core.storage.settings import Settings
+    from embr.ui.dialogs.guide import mark_seen
+
+    mark_seen(Settings(root / "settings.ini", root / "data" / "backup"))
 
 
 def translated(text: str, language: Any) -> str:

@@ -411,6 +411,21 @@ class EmbrWindow(FrameWindow):
         if not self._closed and dialogs.internal_error(self, crash_log):
             self._open_log_folder()
 
+    def offer_guide(self) -> None:
+        """At startup: the quick start guide, unless this version's guide was seen
+        (dialogs.guide_due). Waits for a dialog already open."""
+        if self._closed or not dialogs.guide_due(self._context.settings):
+            return
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(500, self.offer_guide)
+            return
+        self.open_guide()
+
+    def open_guide(self) -> None:
+        """The quick start guide from its first page; seen once closed, however closed."""
+        dialogs.quick_start(self, self.appearance.palette)
+        dialogs.mark_seen(self._context.settings)
+
     def show_log_segment(self, file_name: str, segment_id: str) -> None:
         line = self._context.logs.find_segment(file_name, segment_id)
         if line is None:

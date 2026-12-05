@@ -21,6 +21,7 @@ from embr.ui.dialogs.base import (
     replace_ok,
 )
 from embr.ui.dialogs.device import IMPORT_LABEL, ReadRequest, erase_flash, merge, read_flash
+from embr.ui.dialogs.guide import guide_due, mark_seen, quick_start
 from embr.ui.dialogs.imports import IdfImport, PioImport, import_idf, import_pio
 from embr.ui.dialogs.info import COPYRIGHT, DEVELOPMENT_BUILD, RELEASES, REPOSITORY, about
 from embr.ui.dialogs.manage import ARCHIVE_KEPT, move_firmware, new_firmware, new_project
@@ -53,15 +54,18 @@ __all__ = [
     "erase_flash",
     "export_firmware",
     "export_project",
+    "guide_due",
     "import_idf",
     "import_package",
     "import_pio",
     "internal_error",
+    "mark_seen",
     "merge",
     "move_firmware",
     "new_firmware",
     "new_project",
     "notice",
+    "quick_start",
     "read_flash",
     "replace_ok",
     "settings",

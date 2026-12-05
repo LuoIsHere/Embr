@@ -91,7 +91,7 @@ def run_gui() -> int:
         crash.install()  # from here on, no unexpected exception goes unrecorded
         # Qt's temporary folder and every child process (the worker) follow these
         os.environ["TMP"] = os.environ["TEMP"] = str(paths.temp)
-        from PySide6.QtCore import QLocale
+        from PySide6.QtCore import QLocale, QTimer
 
         from embr.app.context import AppContext, open_context
         from embr.core.storage.database import DamagedDatabaseError, NewerSchemaError
@@ -118,6 +118,7 @@ def run_gui() -> int:
             crash.expected = (DocumentsBusyError,)
             crash.on_expected = lambda exc: window.note("error", f"[library] {exc}")
             window.show()
+            QTimer.singleShot(0, window.offer_guide)  # once the window is on screen
             code = app.exec()
             restart = window.restart_requested
             return code

@@ -430,6 +430,7 @@ def test_packaged_about_shows_the_build_time(
     folder = tmp_path / NAME
     shutil.copytree(package.folder, folder)
     kit.store_language(folder, language)
+    kit.mark_guide_seen(folder)  # the ≡ menu is used at once
     wanted = kit.translated(f"Build time: {built}", language)
     development = kit.translated("development build", language)
     title = kit.translated("About Embr", language)

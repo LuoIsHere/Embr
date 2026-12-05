@@ -23,6 +23,7 @@ datas = [
     ("src/embr/resources/logo/*.svg", "embr/resources/logo"),
     ("src/embr/resources/icons/*.svg", "embr/resources/icons"),  # style sheet images
     ("src/embr/resources/fonts/*", "embr/resources/fonts"),  # HarmonyOS Sans + license
+    ("src/embr/resources/guide/*.webp", "embr/resources/guide"),  # made by scripts/guide/
 ]
 datas += collect_data_files("esptool")  # stub flasher images
 datas += collect_data_files("esp_pylib")

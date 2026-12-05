@@ -115,6 +115,7 @@ class Appearance:
             action.setChecked(choice == self._language)
             language_group.addAction(action)
         menu.addSeparator()
+        menu.addAction(tr("Quick start guide"), self._window.open_guide)
         menu.addAction(tr("About Embr"), lambda: dialogs.about(self._window, esptool.__version__))
         button = self._window.topbar.menu_button
         menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))

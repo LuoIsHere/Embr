@@ -1,0 +1,419 @@
+<!doctype html>
+<!--
+The animated pictures of the quick start guide (embr.ui.dialogs.guide), one scene per page.
+scripts/guide/record.py opens this page in a headless browser as
+scenes.html?page=N&theme=light|dark&lang=en|zh, steps its animations frame by frame and
+writes src/embr/resources/guide/<page>-<theme>[-<lang>].webp. The background is transparent:
+the dialog draws the glow and the dot grid itself, so they run on across pages.
+
+Rules for the scenes:
+- Every animation ends (no infinite iterations): the dialog plays a picture once and holds
+  its last frame, which must be the finished scene.
+- Animations start together when the scene loads; window.prepare() pauses them and returns
+  how long the longest runs, window.seek(ms) sets them all to one moment.
+- Text inside a scene is in STRINGS (both languages); pages without text record once per
+  theme (NEUTRAL_PAGES in record.py).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Embr guide scenes</title>
+<style>
+@font-face { font-family:"HarmonyOS Sans SC"; font-weight:400; src:url("../../src/embr/resources/fonts/HarmonyOS_Sans_SC_Regular.ttf"); }
+@font-face { font-family:"HarmonyOS Sans SC"; font-weight:500; src:url("../../src/embr/resources/fonts/HarmonyOS_Sans_SC_Medium.ttf"); }
+@font-face { font-family:"HarmonyOS Sans SC"; font-weight:700; src:url("../../src/embr/resources/fonts/HarmonyOS_Sans_SC_Bold.ttf"); }
+
+/* the colours of embr.ui.theme LIGHT and DARK */
+:root, :root[data-theme="light"] {
+  --chrome:#f4f3f1; --content:#ffffff; --sunken:#f0eeeb; --raised:#ffffff;
+  --line:#eceae6; --line-strong:#dad7d2;
+  --fg:#1f1e1c; --fg2:#5e5b56; --fg3:#7d7973; --dis:#b3afa9;
+  --accent:#c8582f; --accent-fill:#c2542b; --accent-hover:#b44c25; --accent-on:#fff; --accent-soft:#f9e9e1;
+  --ok:#2e8b57; --ok-soft:#e3f3ea; --warn:#a86a12; --warn-soft:#fbf0d9; --bad:#c4314b; --bad-soft:#fbe4e8;
+  --glow-a:rgba(200,88,47,.20); --glow-c:rgba(200,88,47,.14);
+  --card-shadow:0 10px 30px rgba(60,30,10,.12), 0 1px 2px rgba(60,30,10,.08);
+  --term:#1b1a19; --term-fg:#e9e6e1; --term-dim:#8b877f; --term-ok:#8fd19e;
+}
+:root[data-theme="dark"] {
+  --chrome:#111111; --content:#181818; --sunken:#0d0d0d; --raised:#232323;
+  --line:#242424; --line-strong:#343434;
+  --fg:#ededed; --fg2:#a8a8a8; --fg3:#7c7c7c; --dis:#4e4e4e;
+  --accent:#e8703a; --accent-fill:#e8703a; --accent-hover:#f08048; --accent-on:#111111; --accent-soft:#2c2c2c;
+  --ok:#5fc08a; --ok-soft:#1f2a23; --warn:#dfae4f; --warn-soft:#2b2619; --bad:#f0627a; --bad-soft:#2d1c20;
+  --glow-a:rgba(232,112,58,.30); --glow-c:rgba(232,112,58,.16);
+  --card-shadow:0 12px 36px rgba(0,0,0,.5), 0 1px 2px rgba(0,0,0,.4);
+  --term:#0c0c0c; --term-fg:#d6d6d6; --term-dim:#858585; --term-ok:#8fd19e;
+}
+* { box-sizing:border-box; }
+html, body { margin:0; background:transparent; }
+body { width:760px; height:360px; overflow:hidden; color:var(--fg);
+  font:13px/1.55 "HarmonyOS Sans SC","Segoe UI",sans-serif; -webkit-font-smoothing:antialiased; }
+.mono { font-family:"Cascadia Mono",Consolas,"HarmonyOS Sans SC",monospace; }
+.scene { position:absolute; inset:0; display:none; place-items:center; }
+.scene.active { display:grid; }
+
+.card { background:var(--content); border:1px solid var(--line-strong); border-radius:10px; box-shadow:var(--card-shadow); }
+.mini-title { font-size:11px; color:var(--fg3); letter-spacing:.02em; margin-bottom:8px; }
+.tag { display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:4px; font-size:10.5px; background:var(--sunken); color:var(--fg2); }
+.tag.acc { background:var(--accent-soft); color:var(--accent); }
+.tag.ok { background:var(--ok-soft); color:var(--ok); }
+.tag.bad { background:var(--bad-soft); color:var(--bad); }
+.pop { opacity:0; animation:pop .55s cubic-bezier(.2,.9,.3,1.2) both; animation-delay:calc(var(--d, 0) * 1ms + 180ms); }
+@keyframes pop { from { opacity:0; transform:translateY(10px) scale(.97); } to { opacity:1; transform:none; } }
+@keyframes show { to { opacity:1; } }
+
+/* 1 welcome */
+.welcome { display:flex; flex-direction:column; align-items:center; gap:14px; }
+.mark { position:relative; width:96px; height:126px; display:grid; place-items:center; }
+.mark svg { grid-area:1 / 1; width:84px; height:110px; }
+/* the glow stays still under a logo that flickers: a moving soft edge costs a lot in a
+   transparent WebP. The rings around the logo are painted by the dialog (RINGS in
+   embr/ui/dialogs/guide.py), for the same reason. */
+.mark .still { filter:drop-shadow(0 8px 24px var(--glow-a)); }
+.mark .live { animation:flicker 1.6s ease-in-out 2; }
+@keyframes flicker { 0%,100% { transform:scale(1); } 40% { transform:scale(1.035) translateY(-1px); } 70% { transform:scale(.99); } }
+.wordmark { font-size:30px; font-weight:700; }
+.wordmark small { font-size:12px; font-weight:500; color:var(--accent); background:var(--accent-soft); border-radius:999px; padding:2px 8px; margin-left:8px; vertical-align:6px; }
+.chips { display:flex; gap:8px; }
+.chip { height:28px; padding:0 12px; border-radius:999px; display:flex; align-items:center; gap:6px; background:var(--content); border:1px solid var(--line-strong); color:var(--fg2); box-shadow:var(--card-shadow); }
+.chip b { width:6px; height:6px; border-radius:50%; background:var(--accent); }
+
+/* 2 add firmware */
+.add { position:relative; width:560px; height:270px; }
+.drop { position:absolute; right:0; top:0; width:400px; height:270px; padding:14px; }
+.zone { height:58px; border:1.5px dashed var(--line-strong); border-radius:8px; display:flex; align-items:center; justify-content:center; color:var(--fg3); animation:zone 2.6s ease both; }
+@keyframes zone { 0%,38% { border-color:var(--line-strong); background:transparent; } 50% { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); } 70%,100% { border-color:var(--line-strong); background:transparent; color:var(--fg3); } }
+.folder { position:absolute; left:0; top:86px; width:132px; padding:12px; display:flex; gap:10px; align-items:center; z-index:2; animation:drag 2.6s cubic-bezier(.45,.05,.3,1) both; }
+.folder .ic { width:30px; height:24px; border-radius:4px; background:var(--accent); position:relative; }
+.folder .ic::before { content:""; position:absolute; left:0; top:-4px; width:13px; height:6px; border-radius:3px 3px 0 0; background:var(--accent); }
+@keyframes drag { 0% { transform:none; opacity:0; } 12% { opacity:1; transform:none; } 46% { transform:translate(246px,-72px) rotate(-4deg) scale(.94); opacity:1; } 58% { transform:translate(246px,-72px) scale(.7); opacity:0; } 100% { opacity:0; transform:translate(246px,-72px) scale(.7); } }
+.rows { margin-top:12px; }
+.row { display:grid; grid-template-columns:1fr 78px 70px; align-items:center; height:34px; border-bottom:1px solid var(--line); padding:0 4px; font-size:12px; }
+.row:last-child { border-bottom:0; }
+.row .addr { color:var(--fg3); }
+.rows .pop { animation-delay:calc(var(--d) * 1ms + 1500ms); }
+.found { position:absolute; right:14px; top:-12px; opacity:0; animation:pop .5s cubic-bezier(.2,.9,.3,1.2) 2.2s both; }
+
+/* 3 sidebar: rows as embr.ui.sidebar builds them */
+.three { display:flex; align-items:center; }
+.sb { width:340px; padding:6px 8px 10px; background:var(--chrome); border:1px solid var(--line-strong); border-radius:10px; box-shadow:var(--card-shadow); }
+.sb-h { font-size:11px; color:var(--fg3); padding:12px 8px 4px; letter-spacing:.03em; }
+.sb-r { display:flex; align-items:center; gap:6px; padding:4px 8px 4px 6px; border-radius:8px; }
+.sb-r.proj { height:30px; } .sb-r.grp { height:28px; padding-left:20px; }
+.sb-r.fw { height:44px; padding-left:20px; }
+.sb-r.sel { background:var(--accent-soft); }
+.sb-r .cv { width:12px; height:12px; flex:none; color:var(--fg3); }
+.sb-r .nm { flex:1; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sb-r .nm.strong { font-weight:500; } .sb-r .nm.t2 { color:var(--fg2); }
+.sb-r .two { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.3; }
+.sb-r .org { font-size:11px; color:var(--fg3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sb-r .cnt, .sb-r .mcu { font-size:13px; color:var(--fg3); }
+.sb-r .tg { height:20px; line-height:20px; padding:0 6px; border-radius:4px; font-size:11px; font-weight:500; background:var(--sunken); color:var(--fg2); }
+.sb-r.dim .nm, .sb-r.dim .org, .sb-r.dim .mcu, .sb-r.dim .tg { color:var(--dis); }
+.st { width:14px; height:14px; flex:none; border-radius:50%; }
+.st.warn { color:var(--warn); } .st.bad { color:var(--bad); }
+.st.pulse { animation:spulse 1.8s ease 1.2s 2; }
+@keyframes spulse { 0%,100% { box-shadow:0 0 0 0 transparent; } 40% { box-shadow:0 0 0 6px var(--glow-c); } }
+.legend { margin-left:18px; display:flex; flex-direction:column; gap:10px; }
+.lg { display:flex; align-items:center; gap:8px; padding:9px 12px; font-size:12px; color:var(--fg2); }
+
+/* 4 flash */
+.flash { width:520px; padding:16px; display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.field { height:32px; border-radius:6px; background:var(--sunken); display:flex; align-items:center; gap:8px; padding:0 10px; font-size:12px; }
+.field .dot { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+.devline { margin-top:10px; font-size:12px; color:var(--fg2); }
+.devline b { color:var(--fg); font-weight:600; }
+.checks { display:flex; flex-direction:column; gap:7px; }
+.ck { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--fg3); animation:ckfg .3s ease both; animation-delay:calc(var(--d) * 1ms + 500ms); }
+.ck .box { width:16px; height:16px; border-radius:50%; border:1.5px solid var(--line-strong); display:grid; place-items:center; color:var(--accent-on); animation:tick .35s ease both; animation-delay:calc(var(--d) * 1ms + 500ms); }
+.ck .box svg { width:10px; height:10px; opacity:0; animation:show .3s ease both; animation-delay:calc(var(--d) * 1ms + 600ms); }
+@keyframes tick { from { background:transparent; border-color:var(--line-strong); } to { background:var(--ok); border-color:var(--ok); } }
+@keyframes ckfg { from { color:var(--fg3); } to { color:var(--fg); } }
+.progress { grid-column:1 / -1; }
+.ptrack { height:8px; border-radius:999px; background:var(--sunken); overflow:hidden; }
+.pfill { height:100%; width:0; border-radius:inherit; background:linear-gradient(90deg, var(--accent-fill), var(--accent-hover)); animation:fill 2.4s cubic-bezier(.4,0,.2,1) 1.6s both; }
+@keyframes fill { from { width:0; } to { width:100%; } }
+.plabel { display:flex; justify-content:space-between; font-size:11.5px; color:var(--fg3); margin-bottom:6px; }
+.done { color:var(--ok); opacity:0; font-weight:600; animation:pop .4s ease 4.1s both; }
+
+/* 5 versions */
+.vers { width:560px; padding:12px 14px; }
+.vh, .vr { display:grid; grid-template-columns:34px 1fr 150px 84px 26px; align-items:center; font-size:12px; }
+.vh { color:var(--fg3); font-size:11px; height:26px; border-bottom:1px solid var(--line-strong); }
+.vr { height:38px; border-bottom:1px solid var(--line); }
+.vr:last-child { border-bottom:0; }
+.vr .n { color:var(--fg3); }
+.vr .g { color:var(--fg2); font-size:11.5px; }
+.vr .pin { color:var(--accent); }
+.vr .pin svg { width:13px; height:13px; }
+.vr .note { display:block; font-size:11px; color:var(--fg3); line-height:1.2; }
+.vnew { overflow:hidden; position:relative; animation:newrow .6s cubic-bezier(.2,.9,.3,1) .5s both; }
+@keyframes newrow { from { height:0; opacity:0; } to { height:38px; opacity:1; } }
+.vnew::before { content:""; position:absolute; inset:2px -6px; border-radius:6px; background:var(--accent-soft); opacity:0; animation:flash-bg 2.2s ease 1s both; }
+@keyframes flash-bg { 0% { opacity:0; } 20% { opacity:1; } 100% { opacity:0; } }
+.vnew > * { position:relative; }
+
+/* 6 records */
+.recs { width:540px; padding:12px 14px; }
+.rf { display:flex; gap:8px; margin-bottom:10px; }
+.rr { display:grid; grid-template-columns:110px 64px 1fr 66px; align-items:center; height:36px; border-bottom:1px solid var(--line); font-size:12px; }
+.rr:last-child { border-bottom:0; }
+.rr .t { color:var(--fg3); }
+.rr .m { color:var(--fg2); font-size:11.5px; }
+
+/* 7 command line */
+.term { width:560px; border-radius:10px; overflow:hidden; background:var(--term); color:var(--term-fg); box-shadow:var(--card-shadow); border:1px solid var(--line-strong); }
+.term .tb { height:28px; display:flex; align-items:center; gap:6px; padding:0 12px; background:rgba(255,255,255,.04); border-bottom:1px solid rgba(255,255,255,.06); }
+.term .tb i { width:9px; height:9px; border-radius:50%; background:rgba(255,255,255,.16); }
+.term .tb span { margin-left:8px; font-size:11px; color:var(--term-dim); }
+.term pre { margin:0; padding:14px 16px 16px; font-size:12px; line-height:1.6; min-height:216px; }
+.tl { display:block; white-space:pre; overflow:hidden; opacity:0; animation:show .01s linear both; animation-delay:calc(var(--at) * 1ms); }
+.tl.cmd::before { content:"> "; color:var(--accent); }
+.tl.dim { color:var(--term-dim); }
+.tl.ok { color:var(--term-ok); }
+.tl.cmd { width:0; animation:show .01s linear both, type calc(var(--n) * 38ms) steps(var(--n)) both; animation-delay:calc(var(--at) * 1ms); }
+@keyframes type { from { width:2ch; } to { width:calc((var(--n) + 2) * 1ch); } }
+.tcaret { display:inline-block; width:7px; height:14px; background:var(--accent); vertical-align:-2px; animation:blink 1s steps(1) 3; }
+@keyframes blink { 50% { opacity:0; } }
+
+/* 8 moving from an earlier Embr */
+.folders { position:relative; width:600px; display:grid; grid-template-columns:1fr 118px 1fr; align-items:center; }
+.fold { padding:10px 12px 12px; }
+.fh { display:flex; align-items:center; gap:8px; font-size:12.5px; margin-bottom:6px; }
+.fic { width:18px; height:14px; border-radius:3px; background:var(--fg3); position:relative; flex:none; }
+.fic::before { content:""; position:absolute; left:0; top:-3px; width:8px; height:4px; border-radius:2px 2px 0 0; background:inherit; }
+.fold.new .fic { background:var(--accent); }
+.ver { font-size:11px; color:var(--fg3); background:var(--sunken); border-radius:999px; padding:1px 7px; }
+.ver.acc { color:var(--accent); background:var(--accent-soft); }
+.fi { height:24px; display:flex; align-items:center; padding:0 8px; margin-top:4px; border-radius:5px; background:var(--sunken); font-size:11.5px; color:var(--fg2); }
+.fi.land { opacity:0; background:var(--accent-soft); color:var(--fg); animation:land .35s ease both; animation-delay:calc(var(--n) * 380ms + 1300ms); }
+@keyframes land { from { opacity:0; transform:scale(.96); } to { opacity:1; transform:none; } }
+.keep, .up { margin-top:8px; font-size:11px; color:var(--fg3); display:flex; gap:5px; align-items:center; }
+.up { color:var(--ok); opacity:0; animation:pop .4s ease 2.7s both; }
+.up svg { width:12px; height:12px; }
+.flow { display:flex; flex-direction:column; align-items:center; gap:4px; font-size:11px; color:var(--fg3); text-align:center; }
+.flow svg { width:20px; height:20px; color:var(--accent); animation:push 1.2s ease-in-out .6s 2; }
+@keyframes push { 50% { transform:translateX(5px); } }
+.fly { position:absolute; left:14%; top:46%; height:24px; padding:0 8px; display:flex; align-items:center; border-radius:5px; font-size:11.5px;
+  background:var(--raised); border:1px solid var(--accent); color:var(--accent); box-shadow:var(--card-shadow); opacity:0;
+  animation:fly .8s cubic-bezier(.5,0,.3,1) both; animation-delay:calc(var(--n) * 380ms + 700ms); }
+@keyframes fly { 0% { opacity:0; transform:translate(0, calc(var(--n) * 28px - 10px)); } 15% { opacity:1; } 85% { opacity:1; } 100% { opacity:0; transform:translate(330px, calc(var(--n) * 28px - 10px)); } }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="mark" viewBox="56 32 144 190">
+      <mask id="cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><rect x="0" y="124" width="256" height="10" fill="#000"/><rect x="0" y="158" width="256" height="10" fill="#000"/><rect x="0" y="186" width="256" height="10" fill="#000"/></mask>
+      <path d="M140 36C150 70 196 96 196 152C196 190 166 218 128 218C90 218 60 190 60 152C60 124 74 104 88 92C90 108 96 118 106 124C102 92 114 60 140 36Z" fill="var(--accent)" mask="url(#cuts)"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <!-- Lucide shapes as embr.ui.icons draws them -->
+    <symbol id="i-tri" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></g></symbol>
+    <symbol id="i-cx" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></g></symbol>
+    <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<!-- 1 welcome -->
+<div class="scene" data-page="1">
+  <div class="welcome">
+    <div class="mark"><svg class="still"><use href="#mark"/></svg><svg class="live"><use href="#mark"/></svg></div>
+    <div class="wordmark pop" style="--d:150">Embr<small id="version"></small></div>
+    <div class="chips">
+      <div class="chip pop" style="--d:350"><b></b><span data-k="chip1"></span></div>
+      <div class="chip pop" style="--d:470"><b></b><span data-k="chip2"></span></div>
+      <div class="chip pop" style="--d:590"><b></b><span data-k="chip3"></span></div>
+    </div>
+  </div>
+</div>
+
+<!-- 2 add firmware -->
+<div class="scene" data-page="2">
+  <div class="add">
+    <div class="card folder"><span class="ic"></span><div><div style="font-weight:600;font-size:12px">build</div><div style="font-size:10.5px;color:var(--fg3)">ESP-IDF</div></div></div>
+    <div class="card drop">
+      <span class="tag ok found" data-k="found"></span>
+      <div class="zone"><span data-k="dropHere"></span></div>
+      <div class="rows">
+        <div class="row pop" style="--d:0"><span>bootloader.bin</span><span class="addr mono">0x0</span><span class="tag">bootloader</span></div>
+        <div class="row pop" style="--d:140"><span>partition-table.bin</span><span class="addr mono">0x8000</span><span class="tag">partitions</span></div>
+        <div class="row pop" style="--d:280"><span>hello_esp32s3.bin</span><span class="addr mono">0x10000</span><span class="tag acc">app</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 3 projects and groups -->
+<div class="scene" data-page="3">
+  <div class="three">
+    <div class="sb pop" style="--d:0">
+      <div class="sb-h" data-k="hProjects"></div>
+      <div class="sb-r proj"><svg class="cv"><use href="#i-chev-down"/></svg><span class="nm strong">Station</span><span class="cnt">3</span></div>
+      <div class="sb-r grp"><svg class="cv"><use href="#i-chev-down"/></svg><span class="nm t2">board</span><span class="cnt">3</span></div>
+      <div class="sb-r fw sel"><span class="cv"></span><span class="two"><span class="nm">hello</span><span class="org mono">hello/build</span></span><span class="tg">IDF</span><span class="mcu">esp32s3</span></div>
+      <div class="sb-r fw"><span class="cv"></span><span class="two"><span class="nm">sensor</span><span class="org mono">sensor/.pio/build/c3</span></span><span class="tg">PIO</span><span class="mcu">esp32c3</span><svg class="st warn pulse"><use href="#i-tri"/></svg></div>
+      <div class="sb-r fw dim"><span class="cv"></span><span class="two"><span class="nm">gateway</span><span class="org mono">gateway/build</span></span><span class="tg">IDF</span><span class="mcu">esp32</span><svg class="st bad pulse"><use href="#i-cx"/></svg></div>
+      <div class="sb-h" data-k="hStandalone"></div>
+      <div class="sb-r fw"><span class="cv"></span><span class="two"><span class="nm">factory-test</span><span class="org mono" data-k="archived"></span></span><span class="tg">ARC</span><span class="mcu">esp32s3</span></div>
+    </div>
+    <div class="legend">
+      <div class="card lg pop" style="--d:500"><svg class="st warn"><use href="#i-tri"/></svg><span data-k="lgConfirm"></span></div>
+      <div class="card lg pop" style="--d:640"><svg class="st bad"><use href="#i-cx"/></svg><span data-k="lgMissing"></span></div>
+    </div>
+  </div>
+</div>
+
+<!-- 4 flash -->
+<div class="scene" data-page="4">
+  <div class="card flash">
+    <div>
+      <div class="mini-title" data-k="port"></div>
+      <div class="field pop" style="--d:0"><span class="dot"></span><span>COM7</span><span style="color:var(--fg3)">USB-SERIAL CH343</span></div>
+      <div class="devline pop" style="--d:150"><b>ESP32-S3</b> · v0.2 · 8 MB</div>
+    </div>
+    <div class="checks">
+      <div class="mini-title" data-k="checks"></div>
+      <div class="ck" style="--d:0"><span class="box"><svg><use href="#i-check"/></svg></span><span data-k="ck1"></span></div>
+      <div class="ck" style="--d:220"><span class="box"><svg><use href="#i-check"/></svg></span><span data-k="ck2"></span></div>
+      <div class="ck" style="--d:440"><span class="box"><svg><use href="#i-check"/></svg></span><span data-k="ck3"></span></div>
+      <div class="ck" style="--d:660"><span class="box"><svg><use href="#i-check"/></svg></span><span data-k="ck4"></span></div>
+    </div>
+    <div class="progress">
+      <div class="plabel"><span class="mono">hello_esp32s3.bin @ 0x10000</span><span class="done" data-k="done"></span></div>
+      <div class="ptrack"><div class="pfill"></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- 5 versions -->
+<div class="scene" data-page="5">
+  <div class="card vers">
+    <div class="vh"><span>#</span><span data-k="vName"></span><span>Git</span><span data-k="vTime"></span><span></span></div>
+    <div class="vr vnew"><span class="n">4</span><span>v1.2.0-3<span class="note" data-k="vNote4"></span></span><span class="g mono">v1.2.0-3-gb7b7b7b</span><span class="g">12-05 14:32</span><span></span></div>
+    <div class="vr pop" style="--d:0"><span class="n">3</span><span>v1.2.0</span><span class="g mono">v1.2.0 (a1b2c3d)</span><span class="g">12-04 18:10</span><span class="pin"><svg><use href="#i-pin"/></svg></span></div>
+    <div class="vr pop" style="--d:90"><span class="n">2</span><span data-k="vDemo"></span><span class="g mono">v1.1.0-7-g5e0c2aa</span><span class="g">12-01 09:45</span><span></span></div>
+    <div class="vr pop" style="--d:180"><span class="n">1</span><span>v1.1.0</span><span class="g mono">v1.1.0 (9f31d0e)</span><span class="g">11-28 16:02</span><span></span></div>
+  </div>
+</div>
+
+<!-- 6 records -->
+<div class="scene" data-page="6">
+  <div class="card recs">
+    <div class="rf pop" style="--d:0"><span class="tag acc" data-k="byDevice"></span><span class="tag mono">02:00:00:00:00:01</span></div>
+    <div class="rr pop" style="--d:120"><span class="t">12-05 14:35</span><span data-k="opFlash"></span><span class="m">hello #4 · COM7</span><span class="tag ok" data-k="rOk"></span></div>
+    <div class="rr pop" style="--d:220"><span class="t">12-05 14:20</span><span data-k="opFlash"></span><span class="m">sensor · COM5</span><span class="tag bad" data-k="rRefused"></span></div>
+    <div class="rr pop" style="--d:320"><span class="t">12-04 18:12</span><span data-k="opRead"></span><span class="m">0x0 – 0x800000 · COM7</span><span class="tag ok" data-k="rOk"></span></div>
+    <div class="rr pop" style="--d:420"><span class="t">12-04 18:11</span><span data-k="opErase"></span><span class="m">COM7</span><span class="tag ok" data-k="rOk"></span></div>
+  </div>
+</div>
+
+<!-- 7 command line (no interface text: one picture per theme) -->
+<div class="scene" data-page="7">
+  <div class="term pop" style="--d:0">
+    <div class="tb"><i></i><i></i><i></i><span>PowerShell</span></div>
+    <pre class="mono" id="termPre"></pre>
+  </div>
+</div>
+
+<!-- 8 moving from an earlier Embr -->
+<div class="scene" data-page="8">
+  <div class="folders">
+    <div class="card fold pop" style="--d:0">
+      <div class="fh"><span class="fic"></span><span><b>Embr</b> <span class="ver">0.1.1</span></span></div>
+      <div class="fi"><span class="mono">data/</span></div>
+      <div class="fi"><span class="mono">logs/</span></div>
+      <div class="fi"><span class="mono">settings.ini</span></div>
+      <div class="keep" data-k="keepOld"></div>
+    </div>
+    <div class="flow pop" style="--d:200"><span data-k="copyNotMove"></span><svg><use href="#i-arrow"/></svg></div>
+    <div class="card fold new pop" style="--d:120">
+      <div class="fh"><span class="fic"></span><span><b>Embr</b> <span class="ver acc" id="version8"></span></span></div>
+      <div class="fi land" style="--n:0"><span class="mono">data/</span></div>
+      <div class="fi land" style="--n:1"><span class="mono">logs/</span></div>
+      <div class="fi land" style="--n:2"><span class="mono">settings.ini</span></div>
+      <div class="up"><svg><use href="#i-check"/></svg><span data-k="upgraded"></span></div>
+    </div>
+    <div class="fly mono" style="--n:0">data/</div>
+    <div class="fly mono" style="--n:1">logs/</div>
+    <div class="fly mono" style="--n:2">settings.ini</div>
+  </div>
+</div>
+
+<script>
+const STRINGS = {
+  en: {
+    chip1: "Build tracking", chip2: "Flash checks", chip3: "Version backups",
+    found: "3 entries found", dropHere: "Drop a build folder",
+    hProjects: "PROJECTS", hStandalone: "STANDALONE FIRMWARE", archived: "archived",
+    lgConfirm: "Needs confirmation: a major change in the build", lgMissing: "File missing / build incomplete",
+    port: "Port and device", checks: "Checks before flashing", ck1: "Chip", ck2: "Chip revision", ck3: "Security", ck4: "Flash size", done: "Done",
+    vName: "Name", vTime: "Created", vNote4: "Fix sensor readings", vDemo: "Customer demo",
+    byDevice: "By device", opFlash: "Flash", opRead: "Read", opErase: "Erase", rOk: "OK", rRefused: "Refused",
+    keepOld: "Kept as a backup; cannot open the upgraded data", copyNotMove: "Copy, do not move", upgraded: "Upgraded when opened once",
+  },
+  zh: {
+    chip1: "构建跟踪", chip2: "烧录检查", chip3: "版本备份",
+    found: "已识别 3 个条目", dropHere: "拖入构建文件夹",
+    hProjects: "项目", hStandalone: "独立固件", archived: "已归档",
+    lgConfirm: "需确认：构建有重大变更，确认后才能烧录", lgMissing: "文件缺失 / 构建不完整",
+    port: "端口与设备", checks: "烧录前检查", ck1: "芯片型号", ck2: "芯片版本", ck3: "安全设置", ck4: "Flash 大小", done: "已完成",
+    vName: "名称", vTime: "创建时间", vNote4: "修复传感器读数", vDemo: "客户演示版",
+    byDevice: "按设备", opFlash: "烧录", opRead: "读取", opErase: "擦除", rOk: "成功", rRefused: "已拒绝",
+    keepOld: "原样保留作为备份；无法打开升级后的数据", copyNotMove: "复制，不是移动", upgraded: "打开一次后完成升级",
+  },
+};
+const TERM = [
+  ["cmd", "embr-cli versions hello"],
+  ["dim", "#  Name      Git"],
+  ["", "4  v1.2.0-3  v1.2.0-3-gb7b7b7b-dirty"],
+  ["", "3  v1.2.0    v1.2.0 (a1b2c3d)"],
+  ["cmd", "embr-cli flash hello --port COM7 --commit a1b2c3d"],
+  ["dim", "[flash] hello to COM7"],
+  ["ok", "Flashed hello #3 to COM7 (ESP32-S3 v0.2) in 6.4 s"],
+];
+
+const query = new URLSearchParams(location.search);
+const page = query.get("page") || "1";
+const lang = query.get("lang") === "zh" ? "zh" : "en";
+document.documentElement.dataset.theme = query.get("theme") === "dark" ? "dark" : "light";
+document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+document.querySelectorAll("[data-k]").forEach((el) => { el.textContent = STRINGS[lang][el.dataset.k]; });
+for (const id of ["version", "version8"]) document.getElementById(id).textContent = query.get("version") || "0.2.0";
+
+let at = 250;
+document.getElementById("termPre").innerHTML = TERM.map(([kind, text]) => {
+  const html = `<span class="tl ${kind}" style="--at:${at};--n:${text.length}">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`;
+  at += kind === "cmd" ? text.length * 38 + 380 : 160;
+  return html;
+}).join("") + `<span class="tl" style="--at:${at}"><span style="color:var(--accent)">&gt; </span><span class="tcaret"></span></span>`;
+
+// Only the chosen scene is shown, so only its animations run.
+document.querySelector(`.scene[data-page="${page}"]`).classList.add("active");
+
+/** Pause every animation at its start; the time (ms) at which the last one ends. */
+window.prepare = async () => {
+  await document.fonts.ready;
+  const all = document.getAnimations();
+  let end = 0;
+  for (const a of all) {
+    a.pause();
+    a.currentTime = 0;
+    const until = a.effect.getComputedTiming().endTime;
+    if (!Number.isFinite(until)) throw new Error("an animation never ends");
+    end = Math.max(end, until);
+  }
+  return end;
+};
+
+/** Every animation at `ms` after the scene appeared. */
+window.seek = (ms) => {
+  for (const a of document.getAnimations()) a.currentTime = ms;
+  return true;
+};
+</script>
+</body>
+</html>

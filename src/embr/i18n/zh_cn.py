@@ -953,4 +953,46 @@ TEXT: dict[str, str] = {
     "Quick flash with erase on: the whole flash of the board on {0} is erased without a prior Connect & identify.": (
         "快速烧录且已勾选擦除：将擦除 {0} 上设备的整片 flash，事先不经过“连接并识别”。"
     ),
+    # quick start guide
+    "Quick start guide": "快速入门",
+    "Skip": "跳过",
+    "Back": "上一页",
+    "Next": "下一页",
+    "Get started": "开始使用",
+    "Welcome to Embr": "欢迎使用 Embr",
+    "Embr manages and flashes firmware for Espressif chips. Organize builds, check devices and keep versions, all in one window.": (
+        "Embr 用于管理和烧录 Espressif 芯片的固件。整理构建产物、检查设备、保存版本，都在一个窗口里完成。"
+    ),
+    "Add firmware": "添加固件",
+    "Drop an ESP-IDF build folder or a PlatformIO environment into the window. A tracking firmware picks up every new build by itself.": (
+        "把 ESP-IDF 构建文件夹或 PlatformIO 环境拖入窗口即可添加。跟踪模式下，每次重新构建后 Embr 会自动识别新的产物。"
+    ),
+    "Projects and groups": "项目与分组",
+    "Organize firmware by project and group in the sidebar. A row ends with its source and chip; the icon at the far right shows its state: needs confirmation, file missing or build incomplete.": (
+        "在侧栏中按项目和分组整理固件。行尾显示来源和芯片，最右侧的图标标示状态：需确认、文件缺失或构建不完整。"
+    ),
+    "Flash a device": "烧录设备",
+    "Pick a port to identify the device. Before writing, Embr checks the chip, its revision, the security settings and the flash size, and refuses on a mismatch.": (
+        "选择端口后即可识别设备。烧录前会检查芯片型号、芯片版本、安全设置和 Flash 大小，不匹配时不会写入。"
+    ),
+    "Keep versions": "版本备份",
+    "Save the current build as a numbered version, by hand or automatically, with its git commit. Pin versions, add notes, and flash any of them again.": (
+        "将当前构建保存为编号版本，可手动或自动备份，并记录 git commit。版本可固定、添加备注，需要时随时刷回。"
+    ),
+    "Records and device history": "记录与设备历史",
+    "Every flash, erase and read leaves a record. See the history by port or by device.": (
+        "每次烧录、擦除和读取都会留下记录，可按端口或设备查看历史。"
+    ),
+    "Command line and AI assistants": "命令行与 AI 助手",
+    "embr-cli offers the window's operations. Send this to an AI assistant to install the bundled skill.": (
+        "embr-cli 提供与窗口相同的操作。把下面这段话发给 AI 助手，它会安装附带的 skill。"
+    ),
+    "Move from an earlier version": "从旧版本迁移",
+    "Embr keeps its data in its own folder. Close every Embr window, copy data, logs and settings.ini from the earlier folder into this one, then open this version once to upgrade them.": (
+        "Embr 是便携版，数据保存在程序文件夹中。关闭所有 Embr 窗口后，把旧文件夹中的 data、logs 和 settings.ini 复制到新文件夹，再打开一次新版本完成升级。"
+    ),
+    "Install the Embr skill by following {0}.": "请按照 {0} 安装 Embr 的 skill。",
+    "Install the Embr skill by following {0}, and move the data of my earlier Embr folder here.": (
+        "请按照 {0} 安装 Embr 的 skill，并把我旧版 Embr 文件夹里的数据迁移过来。"
+    ),
 }
