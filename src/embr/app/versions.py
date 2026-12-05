@@ -37,6 +37,7 @@ from embr.app.archiving import firmware_references
 from embr.app.chips import Mcu, firmware_mcus, image_chip
 from embr.app.context import AppContext
 from embr.app.flashplan import PlanError
+from embr.app.operations import firmware_in_jobs
 from embr.app.tracking import STATE_TEXT, BuildChangedError, Tracker, TrackStatus
 from embr.core import vcs
 from embr.core.firmware.files import (
@@ -238,7 +239,9 @@ class BuildVersions:
         """Index the stored files and write the version, in one transaction; the backup is
         no longer in progress afterwards, whatever happens. KeyError when the firmware was
         deleted while the files were copied (nothing is written). The transaction takes the
-        write lock first and then checks that every copied file is still in the archive
+        write lock first; when the latest version has the same content by then (backed up
+        by another process meanwhile) it is returned and nothing is written. Otherwise it
+        checks that every copied file is still in the archive
         with its size: another process deletes unreferenced files under the same lock
         (core.archive.Archive.delete), so either it removed one before (this backup raises
         BackupAbandonedError, nothing written) or it sees this version's references."""
@@ -280,6 +283,12 @@ class BuildVersions:
             if copied.elf is not None:
                 files.setdefault(*copied.elf)
             with write_transaction(self._ctx.database):
+                # prepare() compared without the lock: another process (a build hook's
+                # snapshot beside the window's automatic backup) may have backed up the
+                # same content since; one version per content
+                latest = self._ctx.versions.latest(firmware.id)
+                if latest is not None and latest.digest == prepared.digest:
+                    return latest
                 if not all(self._stored(sha, size) for sha, size in files.items()):
                     raise BackupAbandonedError()
                 for sha, size in files.items():
@@ -353,7 +362,11 @@ class BuildVersions:
         """The automatic clean-up, run after a version of the firmware was created: of its
         automatic and CLI versions that are not pinned, renamed, noted or flashed, all but
         the latest keep_auto (settings.ini [versions]) are deleted as delete() deletes.
+        Nothing is deleted while an Embr process (the window or a command line) flashes the
+        firmware: the version it flashes has no record yet and could be the one removed.
         Returns the deleted versions, newest first."""
+        if firmware_id in firmware_in_jobs(self._ctx.paths):
+            return []
         store = self._ctx.versions
         flashed = store.flash_counts(firmware_id)
         removable = [

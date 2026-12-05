@@ -80,11 +80,11 @@ def test_a_fixed_firmware_has_no_versions(run: Callable[..., Ran], root: AppPath
     assert (ran.code, ran.json["error"]["code"]) == (2, "usage")
 
 
-def test_two_command_lines_at_once_get_numbers_of_their_own(
+def test_two_command_lines_at_once_make_one_version_of_one_build(
     root: AppPaths, build: Path, hello: str
 ) -> None:
-    """Both see no version yet, both copy, then both write: the counter in the database
-    transaction gives each its own number."""
+    """Both see no version yet and both copy; the write transaction compares again, so
+    the second gets the version the first wrote instead of a copy of it."""
     first, second = open_context(root, cli=True), open_context(root, cli=True)
     try:
         backups = [BuildVersions(c, Tracker(c, persist=False)) for c in (first, second)]
@@ -101,7 +101,9 @@ def test_two_command_lines_at_once_get_numbers_of_their_own(
     finally:
         first.close()
         second.close()
-    assert sorted(v.seq for v in made) == [1, 2]
+    assert [v.seq for v in made] == [1, 1] and made[0].id == made[1].id
+    with gui_data(root) as gui:
+        assert [v.seq for v in gui.context.versions.for_firmware(hello)] == [1]
 
 
 def _just_built(build: Path, seconds_ago: float) -> None:

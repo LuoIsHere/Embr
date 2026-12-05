@@ -33,6 +33,7 @@ from embr.app.chips import firmware_chips
 from embr.app.context import AppContext, open_context
 from embr.app.flashplan import PlanError
 from embr.app.library import Library
+from embr.app.operations import JOB_NOTE_SEPARATOR
 from embr.app.tracking import SETTLE_SECONDS, BuildChangedError, Tracker
 from embr.app.versions import BackupAbandonedError, BuildVersions, Prepared, VersionBusyError
 from embr.core.archive import ArchiveFile
@@ -43,6 +44,8 @@ from embr.core.firmware.model import Source
 from embr.core.firmware.tracking import BLANK_NAME, ResolveState, digest
 from embr.core.history import FlashRecord, Operation, RecordResult
 from embr.core.storage.ids import new_id
+from embr.core.storage.lock import FileLock
+from embr.core.storage.paths import port_lock_path
 from embr.core.vcs import GitState
 from embr.core.versions import Origin, Version, elf_entry, flash_entries, minute
 
@@ -838,6 +841,25 @@ def test_only_the_latest_automatic_and_cli_versions_are_kept(
     removed = rig.versions.prune(rig.firmware_id)
     assert [v.seq for v in removed] == [3]
     assert _seqs(context, rig) == [4, manual.seq]
+
+
+def test_nothing_is_cleaned_up_while_the_firmware_is_flashed(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    """A command line flashing a version beside the window's automatic backup: that
+    version has no record yet, so the clean-up waits until the job has ended."""
+    rig = _rig(context, tmp_path)
+    _keep(context, 1)
+    _auto(rig)
+    lock = FileLock(port_lock_path(context.paths, "COM7"))
+    assert lock.acquire()  # held here, refused to any other FileLock: another process's job
+    try:
+        lock.write_note(f"{rig.firmware_id}{JOB_NOTE_SEPARATOR}COM7")
+        _auto(rig)
+        assert _seqs(context, rig) == [2, 1]
+    finally:
+        lock.release()
+    assert [v.seq for v in rig.versions.prune(rig.firmware_id)] == [1]
 
 
 def _pin(context: AppContext, version: Version) -> None:
