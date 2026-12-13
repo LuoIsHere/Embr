@@ -108,6 +108,27 @@ def test_move_into_a_new_group_checks_its_name(run: Callable[..., Ran], setup: S
     assert ran.code == 0, ran.out
 
 
+def test_move_finds_an_existing_group_ignoring_case(run: Callable[..., Ran], setup: Setup) -> None:
+    """Names ignore case on the command line: --group BOARD is the group board, not a new
+    one beside it."""
+    run("firmware", "move", setup.firmware, "--standalone")
+    ran = run("firmware", "move", setup.firmware, "--project", "station", "--group", "BOARD")
+    assert (ran.code, ran.out) == (0, "Moved hello to Station/board/hello\n")
+    projects = run("list", "--json").json["data"]["projects"]
+    assert next(p for p in projects if p["name"] == "Station")["groups"] == ["board"]
+
+
+def test_a_blank_version_note_is_no_note(run: Callable[..., Ran], setup: Setup) -> None:
+    """As in the window: white space around a note is dropped, so a blank one clears it
+    (a note keeps a version from the automatic clean-up)."""
+    ran = run("build-version", "note", setup.firmware, "1", "  fixed boot  ", "--json")
+    assert ran.json["data"]["version"]["note"] == "fixed boot"
+    ran = run("build-version", "note", setup.firmware, "1", "   ")
+    assert ran.out == "Cleared the note of version #1 of Station/board/hello\n"
+    shown = run("versions", setup.firmware, "--json").json["data"]["versions"]
+    assert next(v for v in shown if v["seq"] == 1)["note"] == ""
+
+
 def test_versions(run: Callable[..., Ran], setup: Setup) -> None:
     ran = run("build-version", "rename", "Station/board/hello", "1", "v1.3", "--json")
     assert ran.code == 0, ran.out

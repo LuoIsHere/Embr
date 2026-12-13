@@ -124,6 +124,37 @@ def test_deleting_a_project(run: Callable[..., Ran], root: AppPaths, tmp_path: P
         assert gui.context.versions.for_firmware(firmware.id) == []
 
 
+def test_deleting_a_project_but_keeping_its_firmware(
+    run: Callable[..., Ran], root: AppPaths, tmp_path: Path
+) -> None:
+    """--keep-firmware, the window's default: the firmware become standalone with their
+    versions; a taken standalone name gets a suffix, shown in the result."""
+    with gui_data(root) as gui:
+        project = gui.library.create_project("Station")
+        gui.library.add_group(project.id, "board")
+        firmware = gui.library.import_idf(
+            idf_copy(tmp_path / "hello"), name="hello", project_id=project.id, device="board"
+        )
+        gui.library.versions.backup(firmware.id, origin=Origin.MANUAL)
+        gui.library.create_firmware("hello")  # standalone, same name
+    both = run("project", "delete", "Station", "--with-firmware", "--keep-firmware", "--yes")
+    assert both.code == 2
+    dry = run("project", "delete", "Station", "--keep-firmware", "--dry-run")
+    assert dry.out.splitlines() == [
+        "Would delete project Station; 1 firmware would become standalone",
+        "  Station/board/hello",
+    ]
+    ran = run("project", "delete", "Station", "--keep-firmware", "--yes", "--json")
+    assert ran.code == 0, ran.out
+    data = ran.json["data"]
+    assert data["deleted"] == [{"kind": "project", "id": project.id, "path": "Station"}]
+    assert [(f["id"], f["path"]) for f in data["standalone"]] == [(firmware.id, "hello (2)")]
+    listed = _listed(run)
+    assert listed["projects"] == []
+    with gui_data(root) as gui:
+        assert len(gui.context.versions.for_firmware(firmware.id)) == 1
+
+
 def test_a_project_of_a_newer_embr_is_not_changed(run: Callable[..., Ran], root: AppPaths) -> None:
     with gui_data(root) as gui:
         project = gui.library.create_project("Future")

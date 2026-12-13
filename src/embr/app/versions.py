@@ -277,7 +277,7 @@ class BuildVersions:
                 git_describe=copied.git.describe if copied.git is not None else None,
                 git_dirty=copied.git.dirty if copied.git is not None else None,
                 build_path=firmware.build_ref.path if firmware.build_ref is not None else "",
-                note=note,
+                note=note.strip(),  # as VersionStore.set_note
             )
             files = dict(copied.files)
             if copied.elf is not None:

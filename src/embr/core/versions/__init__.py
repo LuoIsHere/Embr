@@ -415,8 +415,12 @@ class VersionStore:
         return dataclasses.replace(version, name=name)
 
     def set_note(self, version_id: str, note: str) -> None:
+        """Leading and trailing white space is dropped: a blank note is no note, and a note
+        keeps a version from the automatic clean-up."""
         with self._db:
-            self._db.execute("UPDATE versions SET note = ? WHERE id = ?", (note, version_id))
+            self._db.execute(
+                "UPDATE versions SET note = ? WHERE id = ?", (note.strip(), version_id)
+            )
         self._version += 1
 
     def set_pinned(self, version_id: str, pinned: bool) -> None:

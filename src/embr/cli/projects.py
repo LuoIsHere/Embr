@@ -1,7 +1,8 @@
 """`project` and `group`: create, rename, describe and delete projects, add, rename and
 remove their groups, as the window does. Names that are taken get a suffix, so each command
 prints the name it actually gave. Deleting asks for --yes; a project with firmware also for
---with-firmware (its firmware and their versions go with it); --dry-run shows what would go
+--with-firmware (its firmware and their versions go with it) or --keep-firmware (they stay
+as standalone firmware, as the window does by default); --dry-run shows what would happen
 without changing anything."""
 
 import argparse
@@ -18,8 +19,9 @@ from embr.cli.output import (
     count,
     size_text,
 )
-from embr.cli.select import brief, existing_project, refuse_locked
+from embr.cli.select import brief, existing_project, known_group, refuse_locked
 from embr.cli.session import Data
+from embr.core.firmware.model import Firmware
 from embr.core.project import DuplicateGroupError, Project
 
 P_HELP = "project name or ID (names ignore case)"
@@ -45,10 +47,16 @@ def add(command: AddCommand) -> None:
 
     delete = action("delete", "delete a project")
     delete.add_argument("project", metavar="P", help=P_HELP)
-    delete.add_argument(
+    keeping = delete.add_mutually_exclusive_group()
+    keeping.add_argument(
         "--with-firmware",
         action="store_true",
-        help="also delete its firmware and their versions (needed when it has firmware)",
+        help="also delete its firmware and their versions",
+    )
+    keeping.add_argument(
+        "--keep-firmware",
+        action="store_true",
+        help="keep its firmware and their versions as standalone firmware",
     )
     add_deleting(delete)
     delete.set_defaults(run=run_delete)
@@ -134,11 +142,14 @@ def run_delete(options: argparse.Namespace, out: Output) -> int:
         if project.read_only:
             raise _read_only(project)
         members = library.project_firmware(project.id)
+        if members and options.keep_firmware:
+            return _delete_keeping(options, data, project, members, out)
         if members and not options.with_firmware:
             raise CliError(
                 "usage",
                 f"{project.name} has {count(len(members), 'firmware')}; add --with-firmware "
-                "to delete them with it.",
+                "to delete them with it, or --keep-firmware to keep them as standalone "
+                "firmware.",
                 status="usage",
                 firmware=[brief(library, f) for f in members],
             )
@@ -166,6 +177,32 @@ def run_delete(options: argparse.Namespace, out: Output) -> int:
             lines += [f"  {item['path']}" for item in deleted[1:]]
             return out.result(result, "\n".join(lines))
         return out.result(result, f"Deleted {text}")
+
+
+def _delete_keeping(
+    options: argparse.Namespace, data: Data, project: Project, members: list[Firmware], out: Output
+) -> int:
+    """Delete the project only: its firmware become standalone with their versions (a taken
+    name gets a suffix, so the result lists the paths they got)."""
+    library = data.library
+    standalone = [brief(library, f) for f in members]  # paths as they are
+    if not options.dry_run:
+        refuse_locked(data, members)
+        library.delete_project(project.id)
+        standalone = [brief(library, library.firmware(f.id)) for f in members]
+    result = {
+        "deleted": [{"kind": "project", "id": project.id, "path": project.name}],
+        "standalone": standalone,
+        "dry_run": options.dry_run,
+    }
+    firmware = count(len(members), "firmware")
+    if options.dry_run:
+        lines = [f"Would delete project {project.name}; {firmware} would become standalone"]
+    else:
+        verb = "is" if len(members) == 1 else "are"
+        lines = [f"Deleted project {project.name}; {firmware} {verb} now standalone"]
+    lines += [f"  {item['path']}" for item in standalone]
+    return out.result(result, "\n".join(lines))
 
 
 def run_group_add(options: argparse.Namespace, out: Output) -> int:
@@ -228,13 +265,11 @@ def run_group_remove(options: argparse.Namespace, out: Output) -> int:
 
 
 def _group(project: Project, spec: str) -> str:
-    """The project's group named `spec` (exact name first, then ignoring case);
-    CliError not_found otherwise."""
-    if spec in project.devices:
-        return spec
-    matches = [g for g in project.devices if g.casefold() == spec.casefold()]
-    if len(matches) == 1:
-        return matches[0]
+    """The project's group named `spec` (select.known_group); CliError not_found when there
+    is none."""
+    found = known_group(project, spec)
+    if found is not None:
+        return found
     raise CliError(
         "not_found",
         f"{project.name} has no group {spec}.",

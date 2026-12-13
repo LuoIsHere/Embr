@@ -169,6 +169,18 @@ def test_show(run: Callable[..., Ran], root: AppPaths, setup: Setup) -> None:
     unchanged()
 
 
+def test_show_says_where_the_erase_setting_applies(
+    run: Callable[..., Ran], root: AppPaths, setup: Setup
+) -> None:
+    """flash erases only with --erase-all; the firmware's own setting is the window's."""
+    assert "Erase all  no\n" in run("show", setup.tracked).out
+    with gui_data(root) as gui:
+        gui.library.set_param(setup.tracked, "erase_all", True)
+    ran = run("show", setup.tracked)
+    assert "Erase all  yes, in the window (flash here needs --erase-all)\n" in ran.out
+    assert run("show", setup.tracked, "--json").json["data"]["erase_all"] is True
+
+
 def test_check_follows_a_new_build_without_saving_it(
     run: Callable[..., Ran], root: AppPaths, setup: Setup
 ) -> None:

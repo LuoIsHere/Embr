@@ -189,7 +189,12 @@ def run_show(options: argparse.Namespace, out: Output) -> int:
                 ("Chip", firmware.chip or "-"),
                 ("Flash", f"{flash.mode} {flash.freq} {flash.size}"),
                 ("Reset", f"{firmware.before} / {firmware.after}, stub {_on(firmware.stub)}"),
-                ("Erase all", "yes" if firmware.erase_all else "no"),
+                (
+                    "Erase all",
+                    "yes, in the window (flash here needs --erase-all)"
+                    if firmware.erase_all
+                    else "no",
+                ),
                 ("State", status.state.value),
             ]
         )

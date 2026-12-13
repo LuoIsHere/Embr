@@ -27,6 +27,7 @@ from embr.cli.select import (
     commit_version,
     existing_project,
     firmware_path,
+    known_group,
     numbered_version,
     refuse_locked,
     target,
@@ -179,6 +180,8 @@ def run_move(options: argparse.Namespace, out: Output) -> int:
                     "failed", f"{project.name} was written by a newer Embr and is read-only here."
                 )
             project_id = project.id
+            if group:
+                group = known_group(project, group) or group
         try:
             firmware = data.library.move_firmware(firmware.id, project_id, group)
         except ValueError as exc:
@@ -251,7 +254,7 @@ def run_version_note(options: argparse.Namespace, out: Output) -> int:
         firmware, version = _version(options, data)
         refuse_locked(data, [firmware])
         data.context.versions.set_note(version.id, options.text)
-        verb = "Set" if options.text else "Cleared"
+        verb = "Set" if options.text.strip() else "Cleared"
         text = f"{verb} the note of {_label(data, firmware, version)}"
         return out.result(_version_json(data, firmware, version.id), text)
 

@@ -386,10 +386,28 @@ class Placement:
             library.remove_group(self.project_id, self.group)
 
 
+def known_group(project: Project, spec: str) -> str | None:
+    """The project's group named `spec`: the exact name first, then the only one whose name
+    matches ignoring case, as other names on the command line; None when no group matches.
+    CliError usage when several groups match ignoring case but none exactly."""
+    if spec in project.devices:
+        return spec
+    matches = [g for g in project.devices if g.casefold() == spec.casefold()]
+    if len(matches) > 1:
+        raise CliError(
+            "usage",
+            f"{project.name} has several groups named {spec} ignoring case; give the exact name.",
+            status="usage",
+            candidates=[{"name": g} for g in matches],
+        )
+    return matches[0] if matches else None
+
+
 def place(data: Data, project: str | None, group: str | None) -> Placement:
     """The project (name or ID) and group new firmware go to, made when missing: a new
-    project takes `project` as its name. CliError usage for a group without a project or a
-    name a project or group cannot have."""
+    project takes `project` as its name; an existing group is found as known_group() finds
+    it. CliError usage for a group without a project or a name a project or group cannot
+    have."""
     if project is None:
         if group:
             raise CliError("usage", "--group needs --project.", status="usage")
@@ -404,6 +422,7 @@ def place(data: Data, project: str | None, group: str | None) -> Placement:
             placement.created.append(f"project {found.name}")
         placement.project_id = found.id
         if group:
+            group = known_group(found, group) or group
             placement.group = group
             if group not in found.devices:
                 library.add_group(found.id, group)

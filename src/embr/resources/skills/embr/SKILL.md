@@ -56,7 +56,7 @@ Some `error.code` values need more than that:
 
 ## Rules
 
-- Never erase the whole flash (`erase`, or `--erase-all` when flashing) unless the user asked for it.
+- Never erase the whole flash (`erase`, or `--erase-all` when flashing) unless the user asked for it. `flash` erases only with `--erase-all`: the firmware's own erase setting that `show` reports applies in the window.
 - Do not change files in the Embr folder yourself; use the command line.
 - Before anything that deletes, show the user what will be deleted and wait for their consent: run the command with `--dry-run` first, show its result, and add `--yes` only after the user agreed.
 - Before renaming several things, show the user a table of old and new names first. Afterwards, check the result with `list`.
@@ -65,7 +65,7 @@ Some `error.code` values need more than that:
 
 `snapshot FW --json` stores the current build as a numbered version (nothing new when the content is unchanged). Before a snapshot, either ask the user for a note, or write a one-line note from the project's progress (the latest commit message, the change just made) and pass it with `--note`. Tell the user which note you used.
 
-When `data.created` is false, the build equals an existing version (`data.version`): nothing was stored and the note was not saved. Tell the user so, with that version's number.
+When `data.created` is false, the build equals an existing version (`data.version`): nothing was stored. The note was saved only if that version had none (`data.version.note` shows its note), and `--pin` pinned it. Tell the user so, with that version's number.
 
 ## More board work
 
@@ -85,7 +85,7 @@ Projects hold groups; groups hold firmware; a firmware keeps numbered build vers
 - Build versions: `build-version rename FW N NAME`, `build-version note FW N TEXT`, `build-version pin FW N` (`--off` to unpin; the automatic clean-up keeps pinned versions), `build-version delete FW N --dry-run`. Each takes `--commit HASH` in place of N. Add `--json` as everywhere.
 - Entries: `entry list FW --json` gives each entry's ID. `entry address FW ENTRY ADDR --json` (`auto` restores the detected address), `entry enable FW ENTRY --json`, `entry disable FW ENTRY --json`, `entry note FW ENTRY TEXT --json`. ENTRY is the ID or the file name. Entries cannot be added or removed here.
 
-A name that is taken gets a suffix: read the name actually given from the output. An empty TEXT clears a note. Deleting a project that has firmware also needs `--with-firmware`, which deletes those firmware and their versions; use it only when the user agreed to that.
+A name that is taken gets a suffix: read the name actually given from the output. An empty TEXT clears a note. Deleting a project that has firmware also needs `--keep-firmware`, which keeps those firmware and their versions as standalone firmware, or `--with-firmware`, which deletes them; use `--with-firmware` only when the user agreed to that.
 
 ## Your notes
 

@@ -3,18 +3,23 @@ content, refusals; and two command lines backing up the same firmware at once.""
 
 import os
 import time
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import tomli_w
 from cli_testkit import Ran, app_moved, gui_data, idf_copy, rebuilt
 
 from embr.app import versions as app_versions
 from embr.app.context import open_context
+from embr.app.operations import JOB_NOTE_SEPARATOR
 from embr.app.tracking import SETTLE_SECONDS, Tracker
 from embr.app.versions import BuildVersions, Prepared
 from embr.cli import select
-from embr.core.storage.paths import AppPaths
+from embr.core.firmware.model import FIRMWARE_SCHEMA_VERSION
+from embr.core.storage.lock import FileLock
+from embr.core.storage.paths import AppPaths, port_lock_path
 from embr.core.versions import Origin
 
 
@@ -78,6 +83,43 @@ def test_a_fixed_firmware_has_no_versions(run: Callable[..., Ran], root: AppPath
         gui.library.create_firmware("loose")
     ran = run("snapshot", "loose", "--json")
     assert (ran.code, ran.json["error"]["code"]) == (2, "usage")
+
+
+def test_unchanged_content_takes_the_note_only_when_its_version_has_none(
+    run: Callable[..., Ran], root: AppPaths, hello: str
+) -> None:
+    """--pin pins the version holding the build; --note fills an empty note and never
+    replaces one (written in the window, for example)."""
+    assert run("snapshot", "hello", "--json").json["data"]["version"]["note"] == ""
+    data = run("snapshot", "hello", "--note", "  after build 12 ", "--json").json["data"]
+    assert data["created"] is False
+    assert data["version"]["note"] == "after build 12"
+    data = run("snapshot", "hello", "--note", "other", "--pin", "--json").json["data"]
+    assert (data["version"]["note"], data["version"]["pinned"]) == ("after build 12", True)
+    with gui_data(root) as gui:
+        assert [v.note for v in gui.context.versions.for_firmware(hello)] == ["after build 12"]
+
+
+def test_a_firmware_being_flashed_or_read_only_is_not_backed_up(
+    run: Callable[..., Ran], root: AppPaths, hello: str
+) -> None:
+    """The same preconditions as Back up this build in the window."""
+    lock = FileLock(port_lock_path(root, "COM7"))  # another process flashing hello
+    assert lock.acquire()
+    try:
+        lock.write_note(f"{hello}{JOB_NOTE_SEPARATOR}COM7")
+        busy = run("snapshot", "hello", "--json")
+        assert (busy.code, busy.json["error"]["code"]) == (1, "firmware_busy")
+    finally:
+        lock.release()
+    toml = root.firmwares / f"{hello}.toml"
+    doc = tomllib.loads(toml.read_text(encoding="utf-8"))
+    doc["schema_version"] = FIRMWARE_SCHEMA_VERSION + 1
+    toml.write_text(tomli_w.dumps(doc), encoding="utf-8")
+    newer = run("snapshot", "hello", "--json")
+    assert (newer.code, newer.json["error"]["code"]) == (1, "failed")
+    with gui_data(root) as gui:
+        assert gui.context.versions.for_firmware(hello) == []
 
 
 def test_two_command_lines_at_once_make_one_version_of_one_build(
