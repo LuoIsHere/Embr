@@ -54,8 +54,8 @@ def _found(candidates: tuple[str, ...]) -> Callable[[str], tuple[str, ...]]:
     ("candidates", "action", "mode"),
     [
         (("esp32dev_v2",), "Follow env esp32dev_v2", "follow_env"),
-        ((), "Change directory…", "directory"),
-        (("a", "b"), "Change directory…", "directory"),
+        ((), "Change build folder…", "directory"),
+        (("a", "b"), "Change build folder…", "directory"),
     ],
 )
 def test_an_env_gone_offers_the_one_candidate(
@@ -101,7 +101,7 @@ def test_the_env_gone_texts_are_translated() -> None:
         )
         assert tr("Follow env x") == "改为跟随 env：x"  # noqa: RUF001
         renamed = tr("App file renamed: a.bin -> b.bin")
-        assert renamed == "应用文件已改名：a.bin -> b.bin"  # noqa: RUF001
+        assert renamed == "app 文件已改名：a.bin -> b.bin"  # noqa: RUF001
     finally:
         set_language(language)
 

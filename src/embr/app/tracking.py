@@ -306,7 +306,7 @@ class Tracker:
         return self.check(firmware_id)
 
     def set_build_dir(self, firmware_id: str, path: Path) -> TrackStatus:
-        """ "Change directory" for a tracking firmware: store the new build_ref path and
+        """ "Change build folder" for a tracking firmware: store the new build_ref path and
         check. PIO firmware take an env build folder (`<project>/.pio/build/<env>`) and store
         its project root and env; import_pio.EnvDirError (a ValueError) for anything else.
         ValueError for fixed firmware."""

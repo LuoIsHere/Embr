@@ -187,7 +187,7 @@ class FirmwareView(QWidget):
             if len(candidates) == 1:
                 self.banner.show_text(text, tr(f"Follow env {candidates[0]}"), "follow_env")
             else:
-                self.banner.show_text(text, tr("Change directory…"), "directory")
+                self.banner.show_text(text, tr("Change build folder…"), "directory")
         elif status.state == ResolveState.TARGET_SWITCHED:
             self.banner.show_text(
                 tr(
@@ -212,14 +212,14 @@ class FirmwareView(QWidget):
             self.banner.show_text(
                 tr(
                     f"{problems}. Last resolved {when}; the entries below are that snapshot and "
-                    "cannot be flashed until the directory exists again."
+                    "cannot be flashed until the build folder exists again."
                 )
                 if resolved
                 else tr(
-                    f"{problems}. Never resolved; flashing is blocked until the directory exists "
-                    "again."
+                    f"{problems}. Never resolved; flashing is blocked until the build folder "
+                    "exists again."
                 ),
-                tr("Change directory…"),
+                tr("Change build folder…"),
                 "directory",
             )
         elif status.state == ResolveState.NEEDS_CONFIRMATION:

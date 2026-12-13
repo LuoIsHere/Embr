@@ -112,14 +112,12 @@ def changes(version: Version, previous: Version | None, targets: Mapping[str, st
 
 
 def flashed_tooltip(flashes: Sequence[tuple[str, str]]) -> str:
-    """'Flashed to N boards:' and one line per board (MAC, flash time); "" when never
-    flashed."""
+    """'Flashed N times:' and one line per flash (board MAC, flash time), so a board
+    flashed twice has two lines; "" when never flashed."""
     if not flashes:
         return ""
     lines = [f"{mac} · {minute(at)}" for mac, at in flashes]
-    head = (
-        tr("Flashed to 1 board:") if len(flashes) == 1 else tr(f"Flashed to {len(flashes)} boards:")
-    )
+    head = tr("Flashed once:") if len(flashes) == 1 else tr(f"Flashed {len(flashes)} times:")
     return "\n".join([head, *lines])
 
 

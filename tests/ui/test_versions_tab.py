@@ -37,6 +37,7 @@ from embr.ui.workspace.versions import (
     TARGET,
     VersionsTab,
     changes,
+    flashed_tooltip,
     shown_framework,
 )
 from embr.ui.workspace.view import VERSIONS_TAB
@@ -605,3 +606,17 @@ def test_save_elf_as(window: EmbrWindow, tmp_path: Path, monkeypatch: pytest.Mon
     tab.version_action.emit("elf", tab.shown[0].id)
     assert Path(asked[0]) == elf.parent.resolve() / elf.name  # the build folder, its own name
     assert target.read_bytes() == elf.read_bytes()
+
+
+def test_the_flashed_tooltip_counts_flashes_not_boards() -> None:
+    """The Flashed column counts flashes; a board flashed twice is two flashes, one line
+    each."""
+    board = "aa:bb:cc:00:00:01"
+    twice = flashed_tooltip([(board, "2026-12-01T10:00:00"), (board, "2026-12-02T11:30:00")])
+    assert twice.splitlines() == [
+        "Flashed 2 times:",
+        f"{board} · 2026-12-01 10:00",
+        f"{board} · 2026-12-02 11:30",
+    ]
+    assert flashed_tooltip([(board, "2026-12-01T10:00:00")]).splitlines()[0] == "Flashed once:"
+    assert flashed_tooltip([]) == ""

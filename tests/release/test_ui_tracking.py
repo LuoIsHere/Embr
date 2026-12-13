@@ -448,8 +448,8 @@ def test_build_folder_missing_and_change_directory(
     embr: Start, file_dialogs: kit.FileDialogs, language: Language, tmp_path: Path
 ) -> None:
     """A build folder that is gone (renamed, fullclean) → "build output
-    missing": banner with the last resolution and Change directory…, the snapshot still
-    listed, ×, flash / merge / archive blocked; Change directory… follows the new place."""  # noqa: RUF002
+    missing": banner with the last resolution and Change build folder…, the snapshot still
+    listed, ×, flash / merge / archive blocked; Change build folder… follows the new place."""  # noqa: RUF002
     build = kit.idf_build_copy("esp32s3_hello", tmp_path / "proj")
     app = embr(language=language)
     window, root = app.window, app.paths.root
@@ -461,8 +461,9 @@ def test_build_folder_missing_and_change_directory(
     ui.reselect(window, name, "Other")
     problems: list[str] = []
     text = ui.banner(window)
-    if f"{build}" not in text or tr("Change directory…") != kit.text_of(ui.banner_button(window)):
-        problems.append(f"banner {text!r} / button {kit.text_of(ui.banner_button(window))!r}")
+    button = kit.text_of(ui.banner_button(window))
+    if f"{build}" not in text or tr("Change build folder…") != button:
+        problems.append(f"banner {text!r} / button {button!r}")
     if tr("build output missing") not in ui.header_tags(window):
         problems.append(f"header tags {ui.header_tags(window)}")
     if tr("file missing") not in ui.row_states(window, name):
@@ -482,7 +483,7 @@ def test_build_folder_missing_and_change_directory(
     kit.click(ui.banner_button(window))
     kit.wait_log(window, f"[build] {name} now follows {moved}")
     if ui.banner(window) or not ui.has_check(window, "Build resolved", "PASS"):
-        problems.append(f"after Change directory: {ui.banner(window)!r} {ui.checks(window)}")
+        problems.append(f"after Change build folder: {ui.banner(window)!r} {ui.checks(window)}")
     if _doc(root, name)["build_ref"] != {"path": str(moved)}:
         problems.append(f"build_ref on disk {_doc(root, name)['build_ref']}")
 

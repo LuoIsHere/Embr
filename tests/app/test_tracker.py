@@ -168,7 +168,7 @@ def test_libraries_newer_than_the_app_mean_building(context: AppContext, tmp_pat
     try:
         assert tr(problem) == (
             f"{linked.image.name} 比生成它的文件旧。如果当前没有在构建，可能是上次构建被中断，"  # noqa: RUF001
-            "或这些文件在构建后被改动；请重新构建工程。"  # noqa: RUF001
+            "或这些文件在构建后被改动；请重新编译工程。"  # noqa: RUF001
         )
     finally:
         set_language(language)

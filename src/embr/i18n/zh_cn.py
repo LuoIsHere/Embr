@@ -16,7 +16,7 @@ TEXT: dict[str, str] = {
     "No entries enabled": "没有勾选的条目",
     "File missing": "文件缺失",
     "{0}: not found at the recorded path. Re-locate or remove the entry.": (
-        "{0}：在记录的路径下找不到。请重新定位或删除该条目。"
+        "{0}：在记录的路径下找不到。请重新定位或移除该条目。"
     ),
     "Needs confirmation": "需确认",
     "{0}: content on disk differs from the recorded hash. Review the entries, then confirm.": (
@@ -62,7 +62,7 @@ TEXT: dict[str, str] = {
     "{0} is older than the files it is built from. If no build is running, the last build "
     "may have been interrupted or those files changed after it; rebuild the project.": (
         "{0} 比生成它的文件旧。如果当前没有在构建，可能是上次构建被中断，"
-        "或这些文件在构建后被改动；请重新构建工程。"
+        "或这些文件在构建后被改动；请重新编译工程。"
     ),
     "{0} changed since it was shown ({1}); review it and press Flash again.": (
         "{0} 在显示（{1}）之后已变化；请核对后再按 Flash。"
@@ -144,7 +144,7 @@ TEXT: dict[str, str] = {
     "{0}: address {1} -> {2}": "{0}：地址 {1} -> {2}",
     "{0}: content changed": "{0}：内容已变化",
     "Removed: {0}": "已移除：{0}",
-    "App file renamed: {0} -> {1}": "应用文件已改名：{0} -> {1}",
+    "App file renamed: {0} -> {1}": "app 文件已改名：{0} -> {1}",
     "{0}: your changes no longer match a file and are dropped": (
         "{0}：所做的修改已无对应的文件，将被丢弃"
     ),
@@ -706,7 +706,7 @@ TEXT: dict[str, str] = {
     "Parameters": "参数",
     "Records": "记录",
     "Files missing: {0}. Re-locate them (right-click an entry) or remove the entries; flashing is blocked until then.": (
-        "文件缺失：{0}。请重新定位（右键点击条目）或删除这些条目；在此之前不能烧录。"
+        "文件缺失：{0}。请重新定位（右键点击条目）或移除这些条目；在此之前不能烧录。"
     ),
     "File contents changed on disk since the last check: {0}. Flashing is blocked until you confirm the list below.": (
         "上次核对后磁盘上的文件内容已变化：{0}。确认下面的列表之前不能烧录。"
@@ -722,13 +722,13 @@ TEXT: dict[str, str] = {
         "构建不完整：{0}。请等待构建结束或重新编译；暂时不能烧录。"
     ),
     "The build output is being written; checking again shortly.": "构建产物正在写入；稍后会再次核对。",
-    "{0}. Last resolved {1}; the entries below are that snapshot and cannot be flashed until the directory exists again.": (
-        "{0}。上次解析于 {1}；下面的条目是那次的快照，目录恢复之前不能烧录。"
+    "{0}. Last resolved {1}; the entries below are that snapshot and cannot be flashed until the build folder exists again.": (
+        "{0}。上次解析于 {1}；下面的条目是那次的快照，构建目录恢复之前不能烧录。"
     ),
-    "{0}. Never resolved; flashing is blocked until the directory exists again.": (
-        "{0}。从未解析；目录恢复之前不能烧录。"
+    "{0}. Never resolved; flashing is blocked until the build folder exists again.": (
+        "{0}。从未解析；构建目录恢复之前不能烧录。"
     ),
-    "Change directory…": "更改目录…",
+    "Change build folder…": "更改构建目录…",
     "platformio.ini no longer declares [env:{0}]. It may have been renamed.": (
         "platformio.ini 已不再声明 [env:{0}]，可能已改名。"
     ),
@@ -802,8 +802,8 @@ TEXT: dict[str, str] = {
     "Chip the version is built for": "该版本构建所针对的芯片",
     "Project: {0}": "项目：{0}",
     "It is built for {0}, the current build for {1}.": "该版本的目标芯片为 {0}，当前构建为 {1}。",
-    "Flashed to 1 board:": "已烧录到 1 台设备：",
-    "Flashed to {0} boards:": "已烧录到 {0} 台设备：",
+    "Flashed once:": "已烧录 1 次：",
+    "Flashed {0} times:": "已烧录 {0} 次：",
     "Back up this build…": "备份此构建…",
     "Backing up…": "正在备份…",
     "No versions yet.": "尚无版本。",
@@ -973,7 +973,7 @@ TEXT: dict[str, str] = {
     ),
     "Add firmware": "添加固件",
     "Drop an ESP-IDF build folder or a PlatformIO environment into the window. A tracking firmware picks up every new build by itself.": (
-        "把 ESP-IDF 构建文件夹或 PlatformIO 环境拖入窗口即可添加。跟踪模式下，每次重新构建后 Embr 会自动识别新的产物。"
+        "把 ESP-IDF 构建文件夹或 PlatformIO 环境拖入窗口即可添加。跟随型固件会自动识别每次新的构建。"
     ),
     "Projects and groups": "项目与分组",
     "Organize firmware by project and group in the sidebar. A row ends with its source and chip; the icon at the far right shows its state: needs confirmation, file missing or build incomplete.": (
@@ -981,11 +981,11 @@ TEXT: dict[str, str] = {
     ),
     "Flash a device": "烧录设备",
     "Pick a port to identify the device. Before writing, Embr checks the chip, its revision, the security settings and the flash size, and refuses on a mismatch.": (
-        "选择端口后即可识别设备。烧录前会检查芯片型号、芯片版本、安全设置和 Flash 大小，不匹配时不会写入。"
+        "选择端口后即可识别设备。烧录前会检查芯片型号、芯片版本、安全设置和 flash 容量，不匹配时不会写入。"
     ),
     "Keep versions": "版本备份",
     "Save the current build as a numbered version, by hand or automatically, with its git commit. Pin versions, add notes, and flash any of them again.": (
-        "将当前构建保存为编号版本，可手动或自动备份，并记录 git commit。版本可固定、添加备注，需要时随时刷回。"
+        "将当前构建保存为编号版本，可手动或自动备份，并记录 git commit。版本可锁定、添加备注，并可随时再次烧录。"
     ),
     "Records and device history": "记录与设备历史",
     "Every flash, erase and read leaves a record. See the history by port or by device.": (
@@ -997,7 +997,7 @@ TEXT: dict[str, str] = {
     ),
     "Move from an earlier version": "从旧版本迁移",
     "Embr keeps its data in its own folder. Close every Embr window, copy data, logs and settings.ini from the earlier folder into this one, then open this version once to upgrade them.": (
-        "Embr 是便携版，数据保存在程序文件夹中。关闭所有 Embr 窗口后，把旧文件夹中的 data、logs 和 settings.ini 复制到新文件夹，再打开一次新版本完成升级。"
+        "Embr 的数据保存在其程序文件夹中。关闭所有 Embr 窗口后，把旧文件夹中的 data、logs 和 settings.ini 复制到新文件夹，再打开一次新版本完成升级。"
     ),
     "Install the Embr skill by following {0}.": "请按照 {0} 安装 Embr 的 skill。",
     "Install the Embr skill by following {0}, and move the data of my earlier Embr folder here.": (
