@@ -113,7 +113,11 @@ class JobController:
         port = self._window.connection.selected_port()
         if firmware_id is None or port is None:
             return
-        firmware = self._window.library.firmware(firmware_id)
+        try:
+            firmware = self._window.library.firmware(firmware_id)
+        except KeyError:  # deleted by another Embr process since the last look
+            self._window.recheck.look_outside()
+            return
         version = self._window.viewing_version()
         self.last_outcome = None
         self.busy_port = None

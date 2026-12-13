@@ -1,7 +1,8 @@
 """File locks: a Windows lock on a file's first byte, released by the OS when the process
 ends (also on a crash). The path names what is locked: temp/embr.lock for the single GUI
 instance, temp/ports/port-<name>.lock for a serial port (see paths.port_lock_path),
-temp/documents.lock while project or firmware files are written (documents.DocumentsLock)."""
+temp/documents.lock while project or firmware files are written (documents.DocumentsLock),
+temp/logs.lock while a command line appends a log segment (core.logs)."""
 
 import contextlib
 import msvcrt

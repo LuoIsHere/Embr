@@ -58,6 +58,12 @@ class AppPaths:
         return self.temp / "documents.lock"
 
     @property
+    def logs_lock(self) -> Path:
+        """temp/logs.lock: held while a command line appends a log segment to its daily
+        file (see core.logs)."""
+        return self.temp / "logs.lock"
+
+    @property
     def ports(self) -> Path:
         """temp/ports: one lock file per serial port in use (see port_lock_path)."""
         return self.temp / "ports"

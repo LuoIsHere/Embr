@@ -47,7 +47,8 @@ def open_context(paths: AppPaths, *, cli: bool = False) -> AppContext:
     migrated (storage.database.NewerSchemaError propagates), settings.ini is read.
     cli=True, for the command line running beside the GUI: the database is not migrated
     (storage.database.SchemaMismatchError when its version differs), settings.ini is
-    read-only, and the daily log files are YYYY-MM-DD.cli.log."""
+    read-only, and the daily log files are YYYY-MM-DD.cli.log, each segment appended whole
+    (core.logs)."""
     database = open_database(paths.database, paths.backup, migrate=not cli)
     documents = DocumentsLock(paths.documents_lock)
     return AppContext(
@@ -56,7 +57,9 @@ def open_context(paths: AppPaths, *, cli: bool = False) -> AppContext:
         firmware=FirmwareStore(paths.firmwares, paths.backup, documents),
         database=database,
         history=History(database),
-        logs=LogBook(paths.logs, suffix="cli" if cli else ""),
+        logs=LogBook(paths.logs, suffix="cli", lock=paths.logs_lock)
+        if cli
+        else LogBook(paths.logs),
         settings=Settings(paths.settings, paths.backup, read_only=cli),
         archive=Archive(paths.archive, database),
         versions=VersionStore(database),

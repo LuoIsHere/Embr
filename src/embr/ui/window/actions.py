@@ -191,7 +191,11 @@ class LibraryActions:
         firmware_id = self._window.selected_firmware_id()
         if firmware_id is None or self._window.is_locked(firmware_id):
             return
-        firmware = self._window.library.firmware(firmware_id)
+        try:
+            firmware = self._window.library.firmware(firmware_id)
+        except KeyError:  # deleted by another Embr process since the last look
+            self._window.recheck.look_outside()
+            return
         if firmware.read_only and name in CHANGES_FIRMWARE:
             self.read_only_notice(firmware.name)
             return

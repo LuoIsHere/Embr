@@ -213,3 +213,31 @@ def test_copy_to_board_appends_segments_in_order(tmp_path: Path) -> None:
     assert _lines(path)[1::2] == ["flashed", "erased"]
     assert b"\r\n" not in path.read_bytes()
     assert daily.read_bytes() == before
+
+
+def test_with_a_lock_each_segment_is_appended_whole(tmp_path: Path) -> None:
+    """Two command lines flashing two boards at once share the daily file: each segment is
+    one block of lines, written when it closes, so neither cuts into the other."""
+    clock = Clock(_at(DAY, 9))
+    lock = tmp_path / "temp" / "logs.lock"
+    first = LogBook(tmp_path / "logs", clock, suffix="cli", lock=lock)
+    second = LogBook(tmp_path / "logs", clock, suffix="cli", lock=lock)
+    a = first.open_segment("01A", "flash", port="COM3")
+    b = second.open_segment("01B", "flash", port="COM4")
+    a.write("a one")
+    b.write("b one")
+    assert not (tmp_path / "logs" / log_file_name(DAY, "cli")).exists()  # nothing yet
+    a.write("a two")
+    b.close()
+    a.close()
+    a.close()  # safe twice
+    lines = _lines(tmp_path / "logs" / log_file_name(DAY, "cli"))
+    assert [line.split(" | ")[0] for line in lines] == [
+        f"{HEADER_PREFIX}01B",
+        "b one",
+        f"{HEADER_PREFIX}01A",
+        "a one",
+        "a two",
+    ]
+    assert first.find_segment(log_file_name(DAY, "cli"), "01A") == 2
+    assert a.lines[1:] == ["a one", "a two"]

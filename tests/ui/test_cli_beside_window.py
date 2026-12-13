@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QLabel, QTreeWidgetItem
 
 from embr import cli
 from embr.app import versions as app_versions
+from embr.core.serial import ConnectionType, PortInfo
 from embr.core.storage import paths as storage_paths
 from embr.core.versions import Origin
 from embr.ui.window import EmbrWindow
@@ -124,3 +125,34 @@ def test_organizing_from_the_command_line_beside_the_window(
     window.recheck.look_outside()
     assert window.selection is None
     assert "Lab" not in _texts(window) and "S3 main" not in _texts(window)
+
+
+def test_using_a_firmware_the_command_line_deleted_before_the_window_looked(
+    window: EmbrWindow, command: Callable[..., None], tmp_path: Path
+) -> None:
+    """Between two looks outside, the page still shows a firmware the command line deleted:
+    Flash and the firmware menu look outside then (the log says why, the page goes blank)
+    instead of failing."""
+    shutil.copytree(SAMPLE, tmp_path / "hello")
+    firmware = window.library.import_idf(tmp_path / "hello/build", name="hello").id
+    window.select_firmware(firmware)
+    window.recheck.look_outside()
+    port = PortInfo(
+        "COM7", 0x10C4, 0xEA60, "0001", "USB to UART bridge", ConnectionType.UART_BRIDGE, None
+    )
+    window.connection.set_ports((port,))
+    combo = window.connection.port
+    combo.setCurrentIndex(next(i for i in range(combo.count()) if combo.itemData(i) == 0))
+    assert window.connection.selected_port() == port
+    command("firmware", "delete", firmware, "--yes")
+    assert window.selection == ("firmware", firmware)  # not looked yet
+    window.jobs.flash_or_cancel()
+    assert window.selection is None
+    assert not window.ops.busy
+
+    again = window.library.import_idf(tmp_path / "hello/build", name="hello").id
+    window.select_firmware(again)
+    window.recheck.look_outside()
+    command("firmware", "delete", again, "--yes")
+    window.library_actions.firmware_action("duplicate")
+    assert window.selection is None
