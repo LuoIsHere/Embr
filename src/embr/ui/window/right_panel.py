@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from embr.app.checklist import flash_ready, preflight
+from embr.app.checklist import CheckState, flash_ready, preflight
 from embr.app.flashplan import plan_mcu, preview_command
 from embr.app.identify import IdentifySnapshot
 from embr.app.operations import (
@@ -11,7 +11,7 @@ from embr.app.operations import (
 from embr.core.firmware.model import Firmware, editable_params
 from embr.core.history import RecordResult
 from embr.core.serial import DEFAULT_BAUD, ConnectionType, PortChange, PortInfo, default_baud
-from embr.i18n import N_, tr
+from embr.i18n import ITEM_SEPARATOR, N_, tr
 from embr.ui.adapters import settings as ui_settings
 
 if TYPE_CHECKING:
@@ -55,6 +55,15 @@ HINT_QUICK_JTAG = N_(
 )
 
 
+def refused_hint(titles: list[str]) -> str:
+    """The hint naming the checks that refuse the firmware (their titles, translated);
+    "" when none does."""
+    if not titles:
+        return ""
+    names = tr(ITEM_SEPARATOR).join(tr(t) for t in titles)
+    return tr(f"Flashing is refused by the checks above: {names}.")
+
+
 def port_busy_hint(port: str) -> str:
     """The hint when a job could not start: another Embr process has the port."""
     return N_(
@@ -74,6 +83,8 @@ class ConnectionPresenter:
         """(id of the job outcome, port, text) of the hint the user clicked away."""
         self.ports_pending = False
         """Ports changed during a job; the list follows once it ends."""
+        self._refused: list[str] = []
+        """Titles of the checks that refuse the selected firmware, as last shown."""
 
     def refresh(self) -> None:
         if self._window.refresh_held("panel"):
@@ -84,6 +95,7 @@ class ConnectionPresenter:
         self._window.connection.show_identity(snapshot)
         firmware_id = self._window.selected_firmware_id()
         busy = self._window.ops.busy
+        self._refused = []
         if firmware_id is None:
             self._window.connection.show_checks(None)
             self._window.connection.set_flash_enabled(False)
@@ -95,6 +107,7 @@ class ConnectionPresenter:
             firmware, status = self._window.shown_firmware(firmware_id)
             items = preflight(self._window.context, firmware, port, snapshot, status)
             self._window.connection.show_checks(items)
+            self._refused = [i.title for i in items if i.state == CheckState.REFUSE]
             quick = self.quick and plan_mcu(self._window.context, firmware) is not None
             ready = flash_ready(items, snapshot, port, quick_chip_known=quick)
             self._window.connection.set_flash_enabled(ready and not busy)
@@ -123,7 +136,9 @@ class ConnectionPresenter:
         """The hint above Flash: what the last job left behind, else what to do first. With
         Quick flash on and a firmware selected: why it still needs Connect &
         identify, or how the connection enters download mode, and a warning when the whole
-        flash would be erased without a prior Connect & identify."""
+        flash would be erased without a prior Connect & identify. Otherwise, when checks
+        refuse the firmware, their titles (refused_hint): in a short window the checks
+        may be scrolled out of sight while Flash stays disabled."""
         busy = self._window.jobs.busy_port
         if busy is not None and port is not None and port.device == busy:
             return port_busy_hint(busy), "warn"
@@ -138,11 +153,14 @@ class ConnectionPresenter:
                 and not snapshot.info.security.secure_download_mode  # a flash is refused
             ):
                 return HINT_DOWNLOAD_MODE, "ok"
-        if port is None or (snapshot is not None and snapshot.port.device == port.device):
+        if port is None:
             return "", "ok"
+        if snapshot is not None and snapshot.port.device == port.device:
+            return refused_hint(self._refused), "warn"
         firmware_id = self._window.selected_firmware_id()
         if self.quick and firmware_id is not None:
-            return self._quick_hint(port, self._window.library.firmware(firmware_id))
+            text, kind = self._quick_hint(port, self._window.library.firmware(firmware_id))
+            return (text, kind) if text else (refused_hint(self._refused), "warn")
         if port.connection == ConnectionType.USB_OTG:
             return HINT_OTG, "warn"
         if port.connection == ConnectionType.USB_SERIAL_JTAG:

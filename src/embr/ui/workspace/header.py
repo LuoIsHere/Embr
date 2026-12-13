@@ -25,7 +25,7 @@ from embr.core.firmware.files import local_file
 from embr.core.firmware.model import Firmware, Source
 from embr.core.firmware.tracking import ResolveState
 from embr.core.versions import Version
-from embr.i18n import N_, tr
+from embr.i18n import ITEM_SEPARATOR, N_, tr
 from embr.ui import icons
 from embr.ui.owner import Owner
 from embr.ui.theme import Palette
@@ -37,6 +37,7 @@ from embr.ui.widgets import (
     danger_action,
     elided,
     label,
+    plain_tooltip,
     small,
     tag,
 )
@@ -77,6 +78,10 @@ class Header(QWidget):
         self._firmware: Firmware | None = None
         self._crumb: ElidedLabel | None = None
         self._name: ElidedLabel | None = None
+        self._own_tags: list[QLabel] = []
+        """The firmware's own tags in the row: the first to give way (see _share_room)."""
+        self._more: QLabel | None = None
+        """"+N" after them, standing for those hidden for lack of room."""
         self.notes = elided("", tone="3")  # ends in "…" at its actual width
         small(self.notes)
         self._notes_tip = ""
@@ -161,11 +166,16 @@ class Header(QWidget):
         for mcu in firmware_mcus(self._owner.context, firmware):
             self.row.addWidget(tag(mcu.label, "gray"))
         self.row.addWidget(tag(*SOURCE_LABELS[firmware.source]))
+        self._own_tags = []
         for text in firmware.tags:  # the user's words: neither translated nor read as markup
             own = tag("", "gray")
             own.setTextFormat(Qt.TextFormat.PlainText)
             own.setText(text)
             self.row.addWidget(own)
+            self._own_tags.append(own)
+        self._more = tag("", "gray")
+        self._more.hide()
+        self.row.addWidget(self._more)
         if flag == FirmwareFlag.NEEDS_CONFIRMATION:
             self.row.addWidget(tag(tr("needs confirmation"), "warn"))
         elif flag == FirmwareFlag.MISSING:
@@ -190,21 +200,50 @@ class Header(QWidget):
         self._share_room()
 
     def _share_room(self) -> None:
-        """When the row is too narrow, the breadcrumb ends in "..." first: the name keeps its
-        whole width while the breadcrumb can still give way, down to CRUMB_MIN."""
-        crumb, name = self._crumb, self._name
-        if crumb is None or name is None:
+        """When the row is too narrow, the firmware's own tags give way first, from the last
+        one, into a "+N" tag whose tooltip names them, so the other tags (chips, source,
+        state) are never cut. Then the breadcrumb ends in "..." while the name keeps its
+        whole width, until the breadcrumb is down to CRUMB_MIN."""
+        crumb, name, more = self._crumb, self._name, self._more
+        if crumb is None or name is None or more is None:
             return
         margins = self._outer.contentsMargins()
         room = self.width() - margins.left() - margins.right() - self.menu_button.width()
-        room -= self.row.spacing() * self.row.count()
+        whole = name.sizeHint().width()
+        least = crumb.minimumWidth() + min(HEADING_MIN, whole)
+        shown = list(self._own_tags)
+        hidden: list[QLabel] = []
+        while True:
+            taken = self._tags_width(shown, more if hidden else None)
+            if taken + least <= room or not shown:
+                break
+            hidden.insert(0, shown.pop())
+        room -= self._tags_width(shown, more if hidden else None)
+        for own in self._own_tags:
+            own.setVisible(own not in hidden)
+        more.setVisible(bool(hidden))
+        if hidden:
+            more.setText(f"+{len(hidden)}")
+            more.setToolTip(plain_tooltip(tr(ITEM_SEPARATOR).join(h.text() for h in hidden)))
+        name.setMinimumWidth(max(min(whole, room - crumb.minimumWidth()), min(HEADING_MIN, whole)))
+
+    def _tags_width(self, own: list[QLabel], more: QLabel | None) -> int:
+        """Width of the row past the breadcrumb and the name (spacing included) with only
+        the firmware's own tags `own` shown, and `more` when given ("+N", as wide as for
+        any count under ten)."""
+        width = self.row.spacing() * 2  # after the breadcrumb and after the name
         for index in range(self.row.count()):
             item = self.row.itemAt(index)
-            shown = item.widget() if item is not None else None
-            if shown is not None and shown not in (crumb, name):
-                room -= shown.sizeHint().width()  # the tags keep their width
-        whole = name.sizeHint().width()
-        name.setMinimumWidth(max(min(whole, room - crumb.minimumWidth()), min(HEADING_MIN, whole)))
+            widget = item.widget() if item is not None else None
+            if widget is None or widget in (self._crumb, self._name, self._more):
+                continue
+            if widget in self._own_tags and widget not in own:
+                continue
+            width += widget.sizeHint().width() + self.row.spacing()
+        if more is not None:
+            more.setText("+9")
+            width += more.sizeHint().width() + self.row.spacing()
+        return width
 
     def show_files_updated(self, status: TrackStatus) -> None:
         """The grey time left of the notes, alone: a rebuild with the same content changes it

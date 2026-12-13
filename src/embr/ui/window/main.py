@@ -48,9 +48,9 @@ from embr.ui.adapters import settings as ui_settings
 from embr.ui.adapters.jobs import MainThreadDispatcher
 from embr.ui.adapters.ports import PortMonitor
 from embr.ui.connection import ConnectionPanel
-from embr.ui.frame import FrameWindow, LineSplitter
+from embr.ui.frame import FrameWindow
 from embr.ui.icons import app_icon
-from embr.ui.log_panel import LOG_HEIGHT, LogPanel
+from embr.ui.log_panel import LOG_HEIGHT, CentreSplit, LogPanel
 from embr.ui.project_view import ProjectView
 from embr.ui.sidebar import PLUS, Sidebar
 from embr.ui.theme import Palette
@@ -143,7 +143,7 @@ class EmbrWindow(FrameWindow):
         center_layout.addWidget(self.pages, 1)
         self.workspace = center
         self.log_panel = LogPanel()
-        self.center_split = LineSplitter(Qt.Orientation.Vertical)
+        self.center_split = CentreSplit()
         self.center_split.setHandleWidth(6)
         self.center_split.setChildrenCollapsible(False)
         self.center_split.addWidget(center)
@@ -750,7 +750,7 @@ class EmbrWindow(FrameWindow):
         ui_settings.save_bytes(settings, "window", self.saveGeometry())
         ui_settings.save_ints(settings, "columns", self.column_sizes())
         if self.workspace.isVisible():
-            ui_settings.save_ints(settings, "log", self.center_split.sizes())
+            ui_settings.save_ints(settings, "log", self.center_split.wanted_sizes())
         ui_settings.save_flag(settings, "sidebar", self.sidebar_open_when_pinned)
         ui_settings.save_flag(settings, "sidebar_pinned", self.sidebar_pinned)
         self.ports.blockSignals(True)

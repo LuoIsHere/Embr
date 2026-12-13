@@ -498,6 +498,7 @@ TEXT: dict[str, str] = {
     "Connect & identify this board first; Flash becomes available when no check refuses.": (
         "请先连接并识别此设备；没有检查项拒绝时，Flash 即可用。"
     ),
+    "Flashing is refused by the checks above: {0}.": "上方的检查项拒绝烧录：{0}。",
     "Connect & identify this board first. USB-OTG: put the board into download mode as described by its vendor before connecting. Cancel is available while waiting.": (
         "请先连接并识别此设备。USB-OTG：连接前按设备厂商的说明让设备进入下载模式；等待时可以取消。"
     ),

@@ -129,6 +129,8 @@ class Appearance:
         """The log takes the whole centre column (the workspace above it is hidden)."""
         effects.fade_out(self._window.center_split, motion.BASE)
         self._window.workspace.setVisible(not on)
+        if not on:
+            self._window.center_split.fit()  # the window may have changed meanwhile
 
     def _scheme_changed(self, dark: bool) -> None:
         if self._theme == "system":
@@ -216,7 +218,7 @@ class Appearance:
             self._window.columns.setSizes(columns)
         log = ui_settings.load_ints(settings, "log")
         if log is not None and len(log) == 2:
-            self._window.center_split.setSizes(log)
+            self._window.center_split.set_log_height(log[1])
         window = self._window
         pinned = ui_settings.load_flag(settings, "sidebar_pinned", window.screen_fits_sidebar())
         window.restore_sidebar(
