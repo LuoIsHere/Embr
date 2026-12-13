@@ -45,6 +45,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(dialogs, "notice", notice)
     monkeypatch.setattr(dialogs, "confirm", confirm)
+
     def clean_versions(*_args: object, **_kwargs: object) -> list[str]:
         return ["all"]
 
