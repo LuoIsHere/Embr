@@ -1,6 +1,7 @@
 """ui/window/autobackup: a version of every new build the window checks, for tracking
 firmware with automatic backup on."""
 
+import json
 import os
 import shutil
 import time
@@ -11,6 +12,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from embr.app import versions as app_versions
+from embr.core.firmware.tracking import ResolveState
 from embr.core.versions import Origin
 from embr.i18n import Language, set_language, tr
 from embr.ui import dialogs
@@ -132,6 +134,45 @@ def test_a_round_backs_up_firmware_that_is_not_selected(window: EmbrWindow, tmp_
     window.recheck._check_in_round(firmware_id)
     _settle()
     assert _origins(window, firmware_id) == [Origin.AUTO]
+
+
+def _app_moved(window: EmbrWindow, firmware_id: str, build: Path) -> None:
+    """The build puts the app at 0x20000 instead of 0x10000, a change the user confirms;
+    flasher_args.json is dated as a finished build, not one in progress."""
+    args_file = build / "flasher_args.json"
+    args = json.loads(args_file.read_text(encoding="utf-8"))
+    args["flash_files"]["0x20000"] = args["flash_files"].pop("0x10000")
+    args["app"]["offset"] = "0x20000"
+    old = args_file.stat().st_mtime_ns
+    args_file.write_text(json.dumps(args), encoding="utf-8")
+    os.utime(args_file, ns=(old + 10**9, old + 10**9))
+    window.library.tracker.invalidate(firmware_id)
+
+
+def test_a_build_that_needs_confirming_is_backed_up_once_confirmed(
+    window: EmbrWindow, tmp_path: Path
+) -> None:
+    firmware_id, app = _tracked(window, tmp_path)
+    _copy_at_once(window)
+    window.select_firmware(firmware_id)
+    _settle()
+    assert _origins(window, firmware_id) == [Origin.AUTO]
+
+    _app_moved(window, firmware_id, app.parent)
+    window.recheck.check_selected()
+    _settle()
+    status = window.library.tracker.check(firmware_id)
+    assert status.state is ResolveState.NEEDS_CONFIRMATION
+    assert _origins(window, firmware_id) == [Origin.AUTO]  # not flashable: no backup yet
+
+    banner = window.firmware_view.banner
+    assert banner.isVisibleTo(window) and banner.mode == "confirm"
+    banner.action.click()
+    _settle()
+    confirmed = window.library.tracker.check(firmware_id)
+    assert confirmed.state.flashable
+    assert _origins(window, firmware_id) == [Origin.AUTO, Origin.AUTO]
+    assert not window.library.versions.wants_auto(confirmed)  # the new version is this build
 
 
 def test_a_failed_automatic_backup_is_one_log_line(

@@ -9,6 +9,7 @@ import pytest
 from cli_testkit import Ran, app_moved, gui_data, idf_copy, rebuilt
 
 from embr.app import versions as app_versions
+from embr.app.sorting import SortMode
 from embr.cli import select
 from embr.cli.output import display_width
 from embr.core.serial import ConnectionType, PortInfo
@@ -148,6 +149,22 @@ def test_list_gives_the_chip_of_a_build_imported_from_the_command_line(
     assert run("import", "--build-dir", str(build), "--name", "other").code == 0
     listed = {f["name"]: f["chip"] for f in run("list", "--json").json["data"]["firmware"]}
     assert listed["other"] == "esp32s3"  # its file holds no chip: the command line saves none
+
+
+def test_list_keeps_the_dragged_order_whatever_the_window_sorts_by(
+    run: Callable[..., Ran], root: AppPaths
+) -> None:
+    """The window's sort is a view of its own; the command line lists the order the
+    firmware were dragged into, so scripts see the same order every time."""
+    with gui_data(root) as gui:
+        library = gui.library
+        ids = {name: library.create_firmware(name).id for name in ("beta", "alpha", "gamma")}
+        library.set_firmware_order([ids["gamma"], ids["alpha"], ids["beta"]])
+        library.set_sort_mode(SortMode.NAME)
+    before = root.settings.read_bytes()
+    names = [f["name"] for f in run("list", "--json").json["data"]["firmware"]]
+    assert names == ["gamma", "alpha", "beta"]
+    assert root.settings.read_bytes() == before  # the command line never writes it
 
 
 # ---- show and check ----------------------------------------------------------------------

@@ -5,8 +5,9 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from embr.core.history import FlashRecord, Operation, RecordResult
 from embr.core.storage.ids import new_id
+from embr.ui.widgets import IconLabel
 from embr.ui.window import EmbrWindow
-from embr.ui.workspace.records import CLI_TAG, PAGE
+from embr.ui.workspace.records import CLI_TAG, PAGE, RESULT_ICONS
 
 
 def _add(window: EmbrWindow, firmware_id: str, count: int, start: int = 0) -> None:
@@ -106,3 +107,31 @@ def test_a_record_from_the_command_line_has_a_cli_tag(window: EmbrWindow) -> Non
         return [w.text() for w in row.findChildren(QLabel) if w.property("tag")]
 
     assert (tags(newest), tags(oldest)) == ([CLI_TAG, "Done"], ["Done"])
+
+
+def test_each_result_has_its_own_icon(window: EmbrWindow) -> None:
+    """OK, failed, refused and cancelled read apart at a glance: four shapes, four colours,
+    the result as the accessible name."""
+    assert set(RESULT_ICONS) == set(RecordResult)
+    assert len({shape for shape, _ in RESULT_ICONS.values()}) == len(RESULT_ICONS)
+    assert len({color for _, color in RESULT_ICONS.values()}) == len(RESULT_ICONS)
+    firmware = window.library.create_firmware("fw").id
+    for n, result in enumerate(RecordResult):
+        window.context.history.add(
+            FlashRecord(
+                id=new_id(),
+                operation=Operation.FLASH,
+                timestamp=f"2026-01-01T10:0{n}:00",
+                result=result,
+                firmware_id=firmware,
+                port="COM7",
+            )
+        )
+    window.select_firmware(firmware)
+    shown = [
+        mark.accessibleName()
+        for row in _records(window)
+        for mark in row.findChildren(IconLabel)
+        if mark.accessibleName()
+    ]
+    assert sorted(shown) == sorted(r.value for r in RecordResult)

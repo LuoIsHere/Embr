@@ -1,6 +1,7 @@
 """core/history: flash records in embr.sqlite."""
 
 import dataclasses
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ import pytest
 
 from embr.core.flasher.protocol import ErrorEvent, ResultEvent, ResultStatus
 from embr.core.history import (
+    SELECTION_WAIT_MS,
     FlashRecord,
     History,
     Operation,
@@ -17,7 +19,7 @@ from embr.core.history import (
     normalize_mac,
     result_from_event,
 )
-from embr.core.storage.database import open_database
+from embr.core.storage.database import BUSY_TIMEOUT_S, open_database
 from embr.core.storage.ids import new_id
 
 MAC = "aa:bb:cc:dd:ee:ff"
@@ -268,3 +270,25 @@ def test_selections_keep_the_latest_click_until_forgotten(history: History) -> N
 
     history.forget_selection(FIRMWARE)
     assert history.selections() == {"F2": "2026-10-29T11:00:00"}
+
+
+def test_a_click_gives_up_soon_while_another_process_writes(
+    history: History, db_path: Path, tmp_path: Path
+) -> None:
+    """A click must not stall the window: while another connection holds the write lock,
+    record_selection waits about SELECTION_WAIT_MS, gives up, and leaves the usual wait for
+    the other writes of the connection."""
+    other = open_database(db_path, tmp_path / "backup")
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        assert history.record_selection(FIRMWARE, "2026-10-29T10:00:00") is False
+        waited = time.monotonic() - started
+        assert SELECTION_WAIT_MS / 1000 * 0.8 <= waited < BUSY_TIMEOUT_S / 2
+        other.rollback()
+    finally:
+        other.close()
+    assert history.selections() == {}
+    connection = history._db  # pyright: ignore[reportPrivateUsage]
+    assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == BUSY_TIMEOUT_S * 1000
+    assert history.record_selection(FIRMWARE, "2026-10-29T10:00:01")

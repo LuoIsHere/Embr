@@ -403,6 +403,59 @@ def test_a_firmware_dragged_onto_another_group_moves_there_last(window: EmbrWind
     assert _in_group(window, project_id, "Radio") == ["radio-fw", "radio-z", "main-fw"]
 
 
+def test_a_locked_firmware_is_reordered_but_not_moved(
+    window: EmbrWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A firmware this window flashes keeps its file: its place in the list (settings.ini)
+    may change, its group may not."""
+    project_id = _station(window)
+    window.library.create_firmware("main-b", project_id, "Main")
+    locked = next(f.id for f in window.library.project_firmware(project_id) if f.name == "main-fw")
+
+    def is_locked(firmware_id: str) -> bool:
+        return firmware_id == locked
+
+    monkeypatch.setattr(window, "is_locked", is_locked)
+    tree = _shown(window)
+    assert _in_group(window, project_id, "Main") == ["main-b", "main-fw"]
+
+    _drag(
+        tree,
+        _at(tree, _firmware_row(tree, "main-fw")),
+        _at(tree, _firmware_row(tree, "main-b"), -10),
+    )
+    assert _in_group(window, project_id, "Main") == ["main-fw", "main-b"]
+
+    tree = _shown(window)
+    _drag(tree, _at(tree, _firmware_row(tree, "main-fw")), _at(tree, _row(tree, "group", "Radio")))
+    assert _in_group(window, project_id, "Main") == ["main-fw", "main-b"]
+    assert window.library.firmware(locked).device == "Main"
+
+
+def test_firmware_in_a_read_only_project_are_reordered(window: EmbrWindow) -> None:
+    """A project a newer Embr wrote keeps its file and its group order; the order of the
+    firmware in a group lives in settings.ini, so it may still change."""
+    project_id = _station(window)
+    window.library.create_firmware("main-b", project_id, "Main")
+    path = window.context.paths.projects / f"{project_id}.toml"
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    doc["schema_version"] = PROJECT_SCHEMA_VERSION + 1
+    path.write_text(tomli_w.dumps(doc), encoding="utf-8")
+    before = path.read_bytes()
+    tree = _shown(window)
+    assert window.library.project(project_id).read_only
+    group = tree.node(_row(tree, "group", "Main"))
+    assert group is not None and not tree._can_sort(group)  # pyright: ignore[reportPrivateUsage]
+
+    _drag(
+        tree,
+        _at(tree, _firmware_row(tree, "main-fw")),
+        _at(tree, _firmware_row(tree, "main-b"), -10),
+    )
+    assert _in_group(window, project_id, "Main") == ["main-fw", "main-b"]
+    assert path.read_bytes() == before
+
+
 def test_no_row_is_reordered_in_an_automatic_order(window: EmbrWindow) -> None:
     """Projects and groups as well as firmware: dragging them in an automatic order would
     rewrite the manual order the sidebar returns to."""

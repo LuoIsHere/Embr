@@ -3,6 +3,7 @@ group made when missing (and removed again when the import fails), a build follo
 already, and which PlatformIO paths need --env. The PlatformIO import itself is
 Library.import_pio, covered by tests/app."""
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -40,6 +41,22 @@ def test_import_into_a_new_project_and_group(
     assert second == "Created project Station, group board"
     listed = run("list", "--json").json["data"]["firmware"]
     assert [f["path"] for f in listed] == [first.split(" as ")[1].rsplit(" (", 1)[0]]
+
+
+def test_a_build_name_a_firmware_cannot_have_is_cleaned(
+    run: Callable[..., Ran], root: AppPaths, tmp_path: Path
+) -> None:
+    """The default name comes from the build (its project name): characters a name cannot
+    hold become "_" instead of failing the import, so the path stays PROJECT/GROUP/NAME."""
+    build = idf_copy(tmp_path / "hello")
+    description = build / "project_description.json"
+    data = json.loads(description.read_text(encoding="utf-8"))
+    data["project_name"] = "hello/main:v2"
+    description.write_text(json.dumps(data), encoding="utf-8")
+    ran = run("import", "--build-dir", str(build), "--project", "Station", "--json")
+    assert ran.code == 0, ran.out
+    (firmware,) = ran.json["data"]["firmware"]
+    assert (firmware["path"], firmware["name"]) == ("Station/hello_main_v2", "hello_main_v2")
 
 
 def test_json_and_a_name(run: Callable[..., Ran], root: AppPaths, tmp_path: Path) -> None:

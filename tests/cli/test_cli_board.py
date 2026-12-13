@@ -1,6 +1,8 @@
 """embr-cli identify and flash with a stand-in worker: what is printed, the exit codes, the
 records (origin "cli"), the port lock and Ctrl+C."""
 
+import json
+import shutil
 import signal
 import sys
 from collections.abc import Callable, Sequence
@@ -13,6 +15,8 @@ from cli_testkit import Ran, gui_data, idf_copy
 from embr.app import versions as app_versions
 from embr.app.context import open_context
 from embr.cli import board, select
+from embr.core.firmware.entries import entry_from_file
+from embr.core.firmware.kinds import EntryKind
 from embr.core.flasher import runner
 from embr.core.flasher.checks import CHIP, CheckLevel, SecurityState
 from embr.core.flasher.plan import ErasePlan, FlashPlan, IdentifyPlan, ReadPlan
@@ -39,6 +43,7 @@ BRIDGE = PortInfo(
     "COM7", 0x1A86, 0x55D3, None, "USB-SERIAL CH343", ConnectionType.UART_BRIDGE, None
 )
 MAC = "aa:bb:cc:dd:ee:ff"
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "idf"
 INFO = InfoEvent(
     chip="esp32s3",
     revision="v0.2",
@@ -171,6 +176,38 @@ def test_flash_the_current_build(
     # never written by the command line: the firmware file and settings.ini (no baud kept)
     assert (root.firmwares / f"{hello}.toml").read_bytes() == toml
     assert root.settings.read_bytes() == settings
+
+
+def _two_chip_firmware(root: AppPaths, folder: Path) -> str:
+    """Fixed firmware "multi" holding the hello builds for esp32s3 and esp32: the chip to
+    plan for is the board's, so no command can be planned before it is identified."""
+    with gui_data(root) as gui:
+        store = gui.context.firmware
+        firmware = store.create("multi")
+        for sample, chip in (("esp32s3_hello", "esp32s3"), ("esp32_hello", "esp32")):
+            shutil.copytree(FIXTURES / sample, folder / sample)
+            build = folder / sample / "build"
+            args = json.loads((build / "flasher_args.json").read_text(encoding="utf-8"))
+            for key in ("bootloader", "partition-table", "app"):
+                entry = entry_from_file((build / args[key]["file"]).resolve())
+                if entry.kind == EntryKind.PARTITION_TABLE:
+                    entry.chip = chip
+                firmware.entries.append(entry)
+        store.save(firmware)
+        return firmware.id
+
+
+def test_flash_identifies_first_when_the_firmware_names_several_chips(
+    run: Callable[..., Ran], root: AppPaths, worker: Worker, tmp_path: Path
+) -> None:
+    _two_chip_firmware(root, tmp_path)
+    ran = run("flash", "multi", "--port", "COM7", "--json")
+    assert ran.code == 0, ran.out
+    identify, flash = worker.tasks
+    assert isinstance(identify, IdentifyPlan) and isinstance(flash, FlashPlan)
+    written = [Path(e.path).name for e in flash.entries]
+    assert "hello_esp32s3.bin" in written and "hello_esp32.bin" not in written
+    assert ran.json["data"]["chip"] == "esp32s3"
 
 
 def test_flash_a_version_and_erase_all(
