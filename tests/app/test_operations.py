@@ -43,6 +43,7 @@ from embr.app.operations import (
     Operations,
     PortBusyError,
     firmware_in_jobs,
+    same_as_latest_version,
 )
 from embr.app.tracking import BuildChangedError, Tracker
 from embr.app.versions import BuildVersions
@@ -478,6 +479,28 @@ def test_flashing_a_version_records_it(
     assert [Path(e.path) for e in plan.entries] == [
         archive / f"{e.sha256}.bin" for e in version.entries
     ]
+
+
+def test_flashing_a_build_backed_up_already_counts_for_its_version(
+    library: Library, context: AppContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Back up, then flash the current build: the record names the version with the same
+    content, so the version shows as flashed and the automatic clean-up keeps it. A build
+    no version holds, and a fixed firmware, record none."""
+    versions, version = _stored_version(context, tmp_path, monkeypatch)
+    setup = Setup(context, FakeWorker(FLASH_OK))
+    setup.flash(version.firmware_id)
+    (record,) = context.history.query()
+    assert record.version_id == version.id
+    assert list(context.versions.flash_counts(version.firmware_id)) == [version.id]
+
+    other = versions.as_firmware(version)
+    other.entries[0].sha256 = "0" * 64  # content no version holds
+    assert same_as_latest_version(context, other) is None
+    fixed = fixed_firmware(library, HELLO)
+    Setup(context, FakeWorker(FLASH_OK)).flash(fixed.id)
+    (fixed_record,) = [r for r in context.history.query() if r.firmware_id == fixed.id]
+    assert fixed_record.version_id is None
 
 
 def test_flashing_a_version_with_a_changed_archive_file_is_refused(

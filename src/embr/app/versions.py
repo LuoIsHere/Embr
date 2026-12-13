@@ -238,9 +238,10 @@ class BuildVersions:
     ) -> Version:
         """Index the stored files and write the version, in one transaction; the backup is
         no longer in progress afterwards, whatever happens. KeyError when the firmware was
-        deleted while the files were copied (nothing is written). The transaction takes the
-        write lock first; when the latest version has the same content by then (backed up
-        by another process meanwhile) it is returned and nothing is written. Otherwise it
+        deleted while the files were copied, here or by another process (nothing is
+        written). The transaction takes the write lock first; when the latest version has
+        the same content by then (backed up by another process meanwhile) it is returned
+        and nothing is written. Otherwise it
         checks that every copied file is still in the archive
         with its size: another process deletes unreferenced files under the same lock
         (core.archive.Archive.delete), so either it removed one before (this backup raises
@@ -283,6 +284,11 @@ class BuildVersions:
             if copied.elf is not None:
                 files.setdefault(*copied.elf)
             with write_transaction(self._ctx.database):
+                # deleting a firmware removes its file before its versions, which waits for
+                # this lock: a file still there now means its versions are deleted after
+                # this one is written, never before
+                if not self._ctx.firmware.exists(firmware.id):
+                    raise KeyError(firmware.id)
                 # prepare() compared without the lock: another process (a build hook's
                 # snapshot beside the window's automatic backup) may have backed up the
                 # same content since; one version per content
@@ -311,7 +317,8 @@ class BuildVersions:
 
     def abandon(self, prepared: Prepared) -> None:
         """The backup failed or is not wanted; files already stored stay in the archive
-        folder and are reused by the next backup of the same content."""
+        folder and are reused by the next backup of the same content (Clean archive lists
+        them after core.archive.STRAY_AGE)."""
         if self._running.get(prepared.firmware.id) is prepared:
             del self._running[prepared.firmware.id]
 

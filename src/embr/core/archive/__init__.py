@@ -2,7 +2,8 @@
 an index in embr.sqlite (archive_files: one row per content; archive_names: one row per
 time something was archived under a name). A file stored for a record that keeps its own
 name (store() then register()) has no archive_names row. Files are copied, never moved; the
-source is never modified. Nothing is deleted except by delete() ("Clean archive").
+source is never modified. Nothing is deleted except by delete() ("Clean archive"), which
+also takes the strays(): files stored by a backup that never registered them.
 """
 
 import datetime
@@ -15,6 +16,13 @@ from pathlib import Path
 from embr.core.storage.atomic import write_whole
 from embr.core.storage.database import write_transaction
 from embr.core.storage.ids import new_id
+
+STRAY_AGE = datetime.timedelta(hours=1)
+"""How long an unindexed archive file is left alone before strays() lists it. A backup
+stores its files and registers them when it commits, seconds later; a backup of another
+process copying now is not known here, so a newer file may still be registered."""
+
+_HEX = frozenset("0123456789abcdef")
 
 
 @dataclass(frozen=True)
@@ -138,6 +146,30 @@ class Archive:
             (sha256,),
         )
         return [ArchiveName(*(str(v or "") for v in r)) for r in rows]
+
+    def strays(self, age: datetime.timedelta = STRAY_AGE) -> list[ArchiveFile]:
+        """Files in the archive folder that the index does not list and that were not
+        written within `age`, oldest first: left by a backup that failed or was given up
+        after storing them (a later backup of the same content reuses them). Their
+        first_archived is the file's modification time. delete() removes them."""
+        if not self.directory.is_dir():
+            return []
+        indexed = {str(r[0]) for r in self._db.execute("SELECT sha256 FROM archive_files")}
+        limit = (self._clock() - age).timestamp()
+        found: list[ArchiveFile] = []
+        for path in self.directory.glob("*.bin"):
+            sha = path.stem
+            if len(sha) != 64 or not _HEX.issuperset(sha) or sha in indexed:
+                continue
+            try:
+                info = path.stat()
+            except OSError:  # removed meanwhile
+                continue
+            if info.st_mtime > limit:
+                continue
+            written = datetime.datetime.fromtimestamp(info.st_mtime)
+            found.append(ArchiveFile(sha, info.st_size, written.isoformat(timespec="seconds")))
+        return sorted(found, key=lambda f: (f.first_archived, f.sha256))
 
     def unreferenced(self, referenced: Iterable[str]) -> list[ArchiveFile]:
         """Indexed files whose sha256 is not in `referenced`."""

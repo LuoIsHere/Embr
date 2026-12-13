@@ -4,6 +4,7 @@ archive files only they used. git is never run: vcs.read_state is replaced where
 import datetime
 import os
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,7 @@ from embr.app.library import Library
 from embr.app.operations import JOB_NOTE_SEPARATOR
 from embr.app.tracking import SETTLE_SECONDS, BuildChangedError, Tracker
 from embr.app.versions import BackupAbandonedError, BuildVersions, Prepared, VersionBusyError
-from embr.core.archive import ArchiveFile
+from embr.core.archive import STRAY_AGE, ArchiveFile
 from embr.core.firmware.files import archive_ref
 from embr.core.firmware.image_header import read_image_header
 from embr.core.firmware.kinds import EntryKind
@@ -275,6 +276,26 @@ def test_deleting_the_firmware_during_a_backup_writes_nothing(
     with pytest.raises(KeyError):
         rig.versions.commit(prepared, copied, origin=Origin.MANUAL)
     assert context.versions.for_firmware(rig.firmware_id) == []
+
+
+def test_another_process_deleting_the_firmware_during_a_backup_writes_nothing(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    """This process does not know: the commit finds the firmware file gone under the
+    database write lock, and no version without a firmware is left behind."""
+    rig = _rig(context, tmp_path)
+    prepared = rig.versions.prepare(rig.firmware_id)
+    assert isinstance(prepared, Prepared)
+    copied = rig.versions.copy(prepared)
+    other = open_context(context.paths, cli=True)
+    try:
+        Library(other, Tracker(other, persist=False)).delete_firmware(rig.firmware_id)
+    finally:
+        other.close()
+    with pytest.raises(KeyError):
+        rig.versions.commit(prepared, copied, origin=Origin.MANUAL)
+    assert context.versions.for_firmware(rig.firmware_id) == []
+    assert rig.versions.in_progress() == set()
 
 
 # --- git and the app version ---------------------------------------------------------------
@@ -667,6 +688,31 @@ def test_clean_archive_keeps_the_files_of_a_backup_in_progress(
     assert shared and archiver.clean(shared).deleted == 0
     rig.versions.abandon(prepared)
     assert {f.sha256 for f in archiver.unreferenced()} == set(shared)
+
+
+def test_clean_archive_finds_the_files_a_failed_backup_left(
+    context: AppContext, tmp_path: Path, no_git: list[Path]
+) -> None:
+    """A backup stores its files before it registers them; one that fails in between leaves
+    files the index does not list. Clean archive lists and deletes them once STRAY_AGE
+    old; newer ones may belong to a backup another process is copying."""
+    rig = _rig(context, tmp_path)
+    prepared = rig.versions.prepare(rig.firmware_id)
+    assert isinstance(prepared, Prepared)
+    copied = rig.versions.copy(prepared)
+    rig.versions.abandon(prepared)  # as after a failed commit
+    stored = {sha for sha, _ in copied.files}
+    archiver = Archiver(context, rig.tracker, pending=rig.versions.in_progress)
+    assert archiver.unreferenced() == []  # just written
+    old = time.time() - STRAY_AGE.total_seconds() - 60
+    for sha in stored:
+        os.utime(context.archive.path(sha), (old, old))
+    assert {f.sha256 for f in archiver.unreferenced()} == stored
+    listed = [u for u in archiver.usage() if u.file.sha256 in stored]
+    assert len(listed) == len(stored) and all(u.firmware_ids == () for u in listed)
+    assert archiver.clean(sorted(stored)).deleted == len(stored)
+    assert not any(context.archive.has(sha) for sha in stored)
+    assert archiver.unreferenced() == []
 
 
 # --- the app ELF -------------------------------------------------------------------------

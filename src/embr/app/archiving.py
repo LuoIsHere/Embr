@@ -146,8 +146,9 @@ class Archiver:
 
     def usage(self) -> list[ArchiveUsage]:
         """Every indexed archive file with the firmware referring to it, in the archive
-        index order (what the Clean archive dialog shows before deleting anything). A file
-        a build version uses counts as used by the firmware the version belongs to."""
+        index order, then the strays (Archive.strays), which nothing refers to: what the
+        Clean archive dialog shows before deleting anything. A file a build version uses
+        counts as used by the firmware the version belongs to."""
         users: dict[str, list[Firmware]] = {}
         for firmware in self._ctx.firmware.all():
             shas = {sha for e in firmware.entries if (sha := archived_sha(e)) is not None}
@@ -162,11 +163,14 @@ class Archiver:
                 tuple(fw.id for fw in sorted(users.get(f.sha256, []), key=lambda fw: fw.name)),
             )
             for f in self._ctx.archive.files()
-        ]
+        ] + [ArchiveUsage(f, ()) for f in self._ctx.archive.strays()]
 
     def unreferenced(self) -> list[ArchiveFile]:
-        """Archive files no firmware and no build version refers to."""
-        return self._ctx.archive.unreferenced(self._referenced())
+        """Archive files no firmware and no build version refers to, the strays included
+        (not those of a backup in progress here)."""
+        referenced = self._referenced()
+        strays = [f for f in self._ctx.archive.strays() if f.sha256 not in referenced]
+        return self._ctx.archive.unreferenced(referenced) + strays
 
     def clean(self, sha256s: list[str]) -> Cleaned:
         """Delete the given archive files; hashes still referenced are skipped. A file that

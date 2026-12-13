@@ -263,6 +263,10 @@ class DocumentStore[T](ABC):
         """Files the last all() could not read."""
         return list(self._damaged)
 
+    def exists(self, item_id: str) -> bool:
+        """The document's file is there (read or not); another process may delete it."""
+        return self._path(item_id).is_file()
+
     def get(self, item_id: str) -> T:
         """Raises KeyError if missing (DamagedDocumentError, a KeyError, if unreadable)."""
         path = self._path(item_id)

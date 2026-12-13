@@ -30,6 +30,7 @@ from embr.app.tracking import Tracker
 from embr.core.firmware.files import FileState, archive_ref, entry_state
 from embr.core.firmware.kinds import EntryKind
 from embr.core.firmware.model import AddressSource, Entry, Firmware
+from embr.core.firmware.tracking import digest
 from embr.core.flasher import runner
 from embr.core.flasher.checks import CheckLevel
 from embr.core.flasher.plan import (
@@ -92,6 +93,18 @@ class PortBusyError(BusyError):
 
 JOB_NOTE_SEPARATOR = "\t"
 """Between the firmware id and the port in a port lock's note."""
+
+
+def same_as_latest_version(context: AppContext, firmware: Firmware) -> str | None:
+    """Id of the firmware's latest build version when `firmware` (a resolved current build)
+    has its content, compared as backups compare it (digest without the erase option);
+    None otherwise and for a firmware that keeps no versions."""
+    if not firmware.source.tracking:
+        return None
+    latest = context.versions.latest(firmware.id)
+    if latest is None or latest.digest != digest(firmware, erase_all=False):
+        return None
+    return latest.id
 
 
 def firmware_in_jobs(paths: AppPaths) -> dict[str, str]:
@@ -273,10 +286,15 @@ class Operations:
     ) -> None:
         """Start a flash job for a firmware object as given (no Tracker check): flash()
         after its verification, or a build version (versions.BuildVersions.as_firmware(),
-        `version_id` written to the record). The record's firmware fields come from
-        `firmware`. BusyError while a job runs; flashplan.PlanError as in flash(), including
-        an archived file that is missing or no longer has its recorded hash."""
+        `version_id` written to the record). Without `version_id`, a current build with the
+        content of the firmware's latest version (same_as_latest_version) records that
+        version, so flashing it keeps the version from the automatic clean-up as flashing
+        the version itself does. The record's firmware fields come from `firmware`.
+        BusyError while a job runs; flashplan.PlanError as in flash(), including an
+        archived file that is missing or no longer has its recorded hash."""
         self._ensure_idle()
+        if version_id is None:
+            version_id = same_as_latest_version(self._ctx, firmware)
         snapshot = self._memory.snapshot
         info = snapshot.info if snapshot and snapshot.port.device == port.device else None
         revision = board_revision(info.major, info.minor) if info else None
